@@ -2,7 +2,8 @@
 // ===== אישור הגעה =====
 const RSVP = { yes: "אגיע", maybe: "עוד לא בטוח", no: "לא אגיע" };
 const rsvpBox = (m, E) => { const me = E.R.find(r => r.meeting_id === m.id && r.profile_id === ME.id), n = +(E.N.find(x => x.meeting_id === m.id) || {}).yes || 0, all = E.R.filter(r => r.meeting_id === m.id);
-  return h`<div class="rsvp">${!isStaff() && h`<p><b>${me ? "התשובה שלך נרשמה" : "מגיעים?"}</b></p><div class="row">${Object.entries(RSVP).map(([k, t]) => h`<button class="btn" data-rv="${k}" data-rm="${m.id}" aria-pressed="${!!me && me.answer === k}">${t}</button>`)}</div>`}${n > 0 && h`<p class="rn"><b>${n === 1 ? "מנהל אחד" : `${n} מנהלים`}</b> כבר ${n === 1 ? "אישר" : "אישרו"} הגעה</p>`}${isStaff() && h`<p class="rn">${all.length ? h`לא בטוחים: ${all.filter(r => r.answer === "maybe").length} · לא מגיעים: ${all.filter(r => r.answer === "no").length} · ` : "עוד לא התקבלו תשובות · "}<a href="#/meetings/${m.id}">מי מגיע</a></p>`}</div>`; };
+  const yes = n > 0 && h`<b>${n === 1 ? "מנהל אחד" : `${n} מנהלים`}</b> כבר ${n === 1 ? "אישר" : "אישרו"} הגעה`;
+  return h`<div class="rsvp">${!isStaff() ? h`<p class="rn"><b>${me ? "התשובה שלך נרשמה" : "מגיעים?"}</b>${yes && h` · ${yes}`}</p><div class="row">${Object.entries(RSVP).map(([k, t]) => h`<button class="btn" data-rv="${k}" data-rm="${m.id}" aria-pressed="${!!me && me.answer === k}">${t}</button>`)}</div>` : h`<p class="rn">${all.length ? h`מגיעים: ${n} · לא בטוחים: ${all.filter(r => r.answer === "maybe").length} · לא מגיעים: ${all.filter(r => r.answer === "no").length}` : "עוד לא התקבלו תשובות"} · <a href="#/meetings/${m.id}">מי מגיע</a></p>`}</div>`; };
 const bindRsvp = again => $$("[data-rv]").forEach(b => b.onclick = () => busy(b, async () => { await rpc("app_rsvp", { p_meeting: b.dataset.rm, p_answer: b.dataset.rv }); toast(b.dataset.rv === "yes" ? "מצוין, נתראה!" : "נרשם, תודה"); await again(); }));
 // במסך המפגש, למפקח ולמנהל המערכת: השמות, ומי עוד לא ענה
 async function rsvpCard(m) {

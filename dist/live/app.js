@@ -153,7 +153,7 @@ function setupPage(tok) {
     busy($("button", e.target), async () => { const r = await fn({ action: "setup", token: tok, ...f }); history.replaceState(null, "", location.pathname);
       codeBox([{ name: f.first_name + " " + f.last_name, phone: f.phone, code: r.code }], () => boot()); }); };
 }
-async function fn(body) { const { data, error } = await sb.functions.invoke("admin-users", { body }); if (error) { let m; try { m = (await error.context.json()).error; } catch { } throw m ? { code: "FN", message: m, he: m } : error; } return data; }
+async function fn(body, name = "admin-users") { const { data, error } = await sb.functions.invoke(name, { body }); if (error) { let m; try { m = (await error.context.json()).error; } catch { } throw m ? { code: "FN", message: m, he: m } : error; } return data; }
 const _he = heErr; heErr = e => e && e.he ? e.he : _he(e);
 function codeBox(list, after) {
   const line = x => `שלום ${x.name}, זו הכניסה שלך לאתר "${T.site.name}": ${location.origin}\nטלפון: ${x.phone}\nקוד אישי: ${x.code}`;
@@ -169,7 +169,7 @@ function shell() {
     <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span><button class="btn sm ghost" id="sug">${T.buttons.suggest}</button><button class="btn sm ghost" id="out">יציאה</button></div></div>
     <nav class="wrap" aria-label="תפריט ראשי">${NAV().map(([k, t]) => h`<a href="#/${k}" data-nav="${k}">${t}</a>`)}</nav></header>
     <main class="wrap" id="v" tabindex="-1"></main>`);
-  $("#out").onclick = async () => { if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
+  $("#out").onclick = async () => { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה בחדר הקבוצה לפני היציאה", true); if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
   $("#sug").onclick = suggest; net();
 }
 const net = () => { const n = $("#net"); if (n) { n.textContent = navigator.onLine ? "" : "אין חיבור"; } };
@@ -211,10 +211,168 @@ ROUTES.guide = async v => { v.innerHTML = val(h`<article class="card sheet"><h1>
   <li><b>אתגר:</b> ${T.stages.map(s => `${s.name} (${s.minutes} דקות)`).join(", ")}. השעון מזכיר, אבל עוברים שלב רק כשלוחצים "לשלב הבא".</li>
   <li><b>בחקר</b> שואלים בלבד. <b>בסבב</b> כל אחד נותן תובנה או עצה אחת.</li>
   <li><b>בסיכום</b> רושמים מה המציג לוקח, ובוחרים "אתגר נוסף" או "סיום הדיון".</li>
-  <li><b>מסקנות:</b> כותבים 3 עד 5 מסקנות, ולוחצים "אישור ושליחה למליאה". בלי האישור הן אינן מוצגות.</li>
+  <li><b>הקלטה, אם הופעלה למפגש:</b> מקריאים את ההודעה, מסמנים שהודעתם, עושים בדיקת קול ומתחילים. לא סוגרים את המחשב ואת הדפדפן. אפשר לעצור בכל רגע, ואפשר לקיים את הדיון גם בלי הקלטה.</li>
+  <li><b>מסקנות:</b> אחרי דיון מוקלט מופיעות הצעות. קוראים, מתקנים ומוחקים. אפשר גם לכתוב לבד. מומלץ 3 עד 5 מסקנות, ובסוף לוחצים "אישור ושליחה למליאה". בלי האישור הן אינן מוצגות.</li>
   <li><b>אין אינטרנט?</b> ממשיכים כרגיל. הכול נשמר במחשב ונשלח כשהחיבור חוזר. לא סוגרים את הדף עד שמופיע "נשמר".</li>
   <li><b>פרטיות:</b> בלי שמות של תלמידים, אנשי צוות או הורים, ובלי פרטים מזהים.</li></ol></article><p class="center noprint"><button class="btn main" data-print>הדפסה</button></p>`); };
 document.addEventListener("click", e => { if (e.target.closest("[data-print]")) print(); if (e.target.closest("[data-reload]")) location.reload(); });
+
+// הקלטה בשני מסלולים: תמלול חי, ומקטעי גיבוי שנשמרים במחשב ועולים לאתר. תקלה באחד אינה עוצרת את השני.
+// כל הזמנים הם אלפיות שנייה מתחילת ההקלטה של הדיון (sessions.recording_started_at)
+const ai = body => fn(body, "discussion-ai");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const recOk = () => !!(navigator.mediaDevices && window.MediaRecorder && window.indexedDB && MediaRecorder.isTypeSupported("audio/webm;codecs=opus"));
+const DB = {
+  open() { return this.p = this.p || new Promise((ok, no) => { const r = indexedDB.open("mm-audio", 1); r.onupgradeneeded = () => { r.result.createObjectStore("chunks", { keyPath: "id" }); r.result.createObjectStore("parts", { keyPath: ["id", "n"] }); }; r.onsuccess = () => ok(r.result); r.onerror = () => { this.p = null; no(r.error); }; }); },
+  async tx(f, mode = "readwrite") { const d = await this.open(); return new Promise((ok, no) => { const t = d.transaction(["chunks", "parts"], mode); let out; const r = f(t.objectStore("chunks"), t.objectStore("parts")); if (r) r.onsuccess = () => out = r.result; t.oncomplete = () => ok(out); t.onerror = t.onabort = () => no(t.error); }); },
+  chunks: () => DB.tx(c => c.getAll(), "readonly"), parts: () => DB.tx((c, p) => p.getAll(), "readonly"),
+  range: id => IDBKeyRange.bound([id, -1], [id, 1e9])
+};
+// ===== העלאה ותמלול של המקטעים. פועל גם אחרי רענון, ומכל דף באתר =====
+const Up = {
+  busy: false, kick() { this.tick().catch(e => console.error("upload", e)); },
+  async tick() {
+    if (this.busy || !ME) return; this.busy = true;
+    try { const f = async () => { await this.sealOld(); if (navigator.onLine) await this.run(); }; navigator.locks ? await navigator.locks.request("mm-up", { ifAvailable: true }, l => l && f()) : await f(); }
+    finally { this.busy = false; dispatchEvent(new Event("rec")); }
+  },
+  // מקטע שנשאר פתוח כשהדף נסגר באמצע
+  async sealOld() {
+    const by = {}; (await DB.parts()).forEach(p => (by[p.id] = by[p.id] || []).push(p));
+    for (const id in by) if (!Rec.cur.has(id) && Date.now() - Math.max(...by[id].map(p => p.at)) > 20000) await Rec.seal(id, false);
+    for (const c of await DB.chunks()) if (Date.now() - c.at > T.limits.audio_max_days * 864e5) await DB.tx(s => { s.delete(c.id); });
+  },
+  async run() {
+    for (const c of (await DB.chunks()).sort((a, b) => a.at - b.at)) {
+      if (c.next > Date.now()) continue;
+      try {
+        if (!c.up) await this.send(c);
+        const g = Rec.gaps(c); if (!g) continue;
+        await ai({ action: "transcribe", session_id: c.sid, seq: c.seq, gaps: g }); await DB.tx(s => { s.delete(c.id); });
+      } catch (e) { if (isNet(e) || !navigator.onLine) return; console.error("chunk", e); c.tries = (c.tries || 0) + 1; c.next = Date.now() + Math.min(600000, 5000 * 2 ** c.tries); c.err = heErr(e); await DB.tx(s => { s.put(c); }); }
+    }
+  },
+  async send(c) {
+    const path = `${c.sid}/${c.id}.webm`, { error } = await sb.storage.from("audio").upload(path, c.blob, { contentType: "audio/webm" });
+    if (error && !/exist|duplicate/i.test(error.message + (error.error || ""))) throw error;
+    for (let i = 0; ; i++) {
+      const L = await q(sb.from("audio_chunks").select("seq,path").eq("session_id", c.sid)), me = L.find(x => x.path === path);
+      if (me) { c.seq = me.seq; break; }
+      const seq = Math.max(0, ...L.map(x => x.seq)) + 1, r = await sb.from("audio_chunks").insert({ session_id: c.sid, seq, path, start_ms: c.start, end_ms: c.end });
+      if (!r.error) { c.seq = seq; break; } if (r.error.code !== "23505" || i > 5) throw r.error;
+    }
+    const k = "upl:" + c.sid; store.set(k, [...new Set([...store.get(k, []), c.id])]); c.up = true; c.tries = 0; await DB.tx(s => { s.put(c); });
+  },
+  async left(sid) { const L = (await DB.chunks()).filter(c => c.sid === sid); return { up: L.filter(c => !c.up).length, all: L.length, err: L.map(c => c.err).filter(Boolean)[0] }; },
+  // כמה מקטעים הוקלטו בסך הכול: מה שעלה, ומה שעוד במחשב
+  async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); (await DB.chunks()).filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
+};
+setInterval(() => Up.kick(), 4000);
+
+const Rec = {
+  on: false, sid: null, live: "off", fails: 0, cur: new Set(), text: [], level: 0, skip: 0, L: null,
+  rel() { return this.base + performance.now() - this.p0; },
+  changed() { dispatchEvent(new Event("rec")); },
+  mic: () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } }),
+  recorder(ms, data, stop) { const m = new MediaRecorder(this.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 32000 }); m.ondataavailable = e => { if (e.data.size) data(e.data); }; m.onstop = stop || null; m.start(ms); return m; },
+  async start(sid, t0, stream, where) {
+    if (this.on) return; Object.assign(this, { on: true, sid, stream, where, base: Math.max(0, Date.now() - t0), p0: performance.now(), fails: 0, live: "connecting", skip: 0, text: store.get("txt:" + sid, []), quiet: 0, warned: false, st: null });
+    this.Q = new Queue("qs:" + sid, () => { }); this.meter = levelMeter(stream, l => { this.level = l; this.quiet = l > .06 ? 0 : this.quiet + .1; if (this.quiet > 60 && !this.warned) { this.warned = true; toast("כבר דקה לא נשמע קול. בדקו שהמיקרופון מחובר ואינו מושתק", true); } if (l > .06) this.warned = false; });
+    stream.getAudioTracks()[0].onended = () => { if (this.on) { toast("המיקרופון התנתק", true); this.stop(true); } };
+    this.chunk = this.cut(false); const every = (T.limits.chunk_max_seconds - T.limits.chunk_overlap_seconds) * 1000;
+    this.rot = setInterval(() => { const old = this.chunk; this.chunk = this.cut(true); setTimeout(() => old.end(true), T.limits.chunk_overlap_seconds * 1000); }, window.MM_CHUNK || every);
+    this.awake(); this.vis = () => { if (document.visibilityState === "visible") this.awake(); }; document.addEventListener("visibilitychange", this.vis); this.status("recording"); this.dial(); this.changed();
+  },
+  async awake() { try { this.lock = await navigator.wakeLock.request("screen"); } catch { } },
+  status(s) { if (!this.on || this.st === s) return; this.st = s; this.Q.add({ k: "upd", t: "sessions", id: this.sid, v: { recording_status: s } }); },
+  // --- גיבוי ---
+  cut(ov) {
+    const id = uid(), sid = this.sid, start = Math.round(this.rel()); let n = 0, wr = Promise.resolve(), done; const fin = new Promise(r => done = r); this.cur.add(id);
+    const m = this.recorder(5000, blob => { const p = { id, sid, n: n++, start, end: Math.round(this.rel()), ov, blob, at: Date.now() }; wr = wr.then(() => DB.tx((c, s) => { s.put(p); })).catch(e => { console.error("save", e); toast("אין מקום לשמור את ההקלטה במחשב הזה", true); }); }, async () => { await wr; try { await this.seal(id, m.ovN); } catch (e) { console.error("seal", e); } this.cur.delete(id); done(); Up.kick(); });
+    return { end: ovN => { m.ovN = ovN; if (m.state !== "inactive") m.stop(); return fin; } };
+  },
+  async seal(id, ovN) {
+    const P = (await DB.parts()).filter(p => p.id === id).sort((a, b) => a.n - b.n); if (!P.length) return; const a = P[0], end = Math.max(a.start + 1, P[P.length - 1].end), half = T.limits.chunk_overlap_seconds * 500;
+    // החפיפה מתחלקת בין שני המקטעים, ולכן משפט אינו מופיע פעמיים
+    const c = { id, sid: a.sid, start: a.start, end, from: a.start + (a.ov ? half : 0), to: end - (ovN ? half : 0), blob: new Blob(P.map(p => p.blob), { type: "audio/webm" }), at: Date.now() };
+    await DB.tx((s, p) => { s.put(c); p.delete(DB.range(id)); });
+  },
+  // אילו חלקים במקטע לא תומללו בזמן אמת. null פירושו: עוד מוקדם לדעת
+  gaps(c) {
+    const L = this.sid === c.sid ? this.L : null, age = Date.now() - c.at;
+    if (L && L.t0 != null && L.t0 < c.to) { if (!L.ok) return null; if (L.safe < c.to) { if (age < 30000) return null; if (!L.fz) { L.fz = true; try { L.ws.send('{"type":"finalize"}'); } catch { } return null; } if (age < 60000) return null; this.skip = Math.max(this.skip, c.to); } }
+    let g = [[c.from, c.to]]; for (const [a, b] of store.get("cov:" + c.sid, [])) g = g.flatMap(([x, y]) => b <= x || a >= y ? [[x, y]] : [[x, a], [b, y]].filter(([p, r]) => r > p));
+    return g.filter(([a, b]) => b - a > 700).map(x => x.map(Math.round));
+  },
+  // --- תמלול חי ---
+  async dial() {
+    if (!this.on || this.L) return; if (!navigator.onLine) { this.setLive("waiting"); return this.again(3000); }
+    this.setLive("connecting"); const L = this.L = { ok: false, t0: null, safe: 0, buf: null, at: Date.now() };
+    try { const k = await ai({ action: "stt-key", session_id: this.sid }); if (this.L !== L || !this.on) return; L.ws = new WebSocket(CFG.stt || "wss://stt-rt.soniox.com/transcribe-websocket", ["soniox-api-key", k.key]);
+      L.ws.onopen = () => { if (this.L !== L || !this.on) return L.ws.close(); L.ws.send(JSON.stringify(k.config)); L.t0 = L.safe = this.rel(); L.mr = this.recorder(250, b => { if (L.ws.readyState === 1) L.ws.send(b); }, () => { if (L.ending && L.ws.readyState === 1) L.ws.send(""); }); };
+      L.ws.onmessage = e => { try { this.got(L, JSON.parse(e.data)); } catch (x) { console.error("stt", x); this.drop(L); } }; L.ws.onclose = L.ws.onerror = () => this.drop(L);
+      L.to = setTimeout(() => { if (!L.ok) this.drop(L); }, 15000);
+    } catch (e) { console.error("stt-key", e); this.err = e.he || ""; this.drop(L, isNet(e)); }
+  },
+  got(L, m) {
+    if (this.L !== L) return; if (m.error_code) { console.error("stt", m.error_code, m.error_type); return this.drop(L); }
+    if (!L.ok) { L.ok = true; this.fails = 0; this.setLive("on"); }
+    for (const t of m.tokens || []) { if (!t.is_final) continue; if (/^<\w+>$/.test(t.text)) { this.flush(L); continue; } const a = L.t0 + (t.start_ms || 0), b = L.t0 + (t.end_ms || t.start_ms || 0); if (b <= this.skip) continue;
+      const u = L.buf, sp = t.speaker || ""; if (u && (u.sp !== sp || a - u.b > 2000 || (u.t.length > 220 && /^\s/.test(t.text)))) this.flush(L); if (!L.buf) L.buf = { a, b, sp, t: "" }; L.buf.t += t.text; L.buf.b = b; }
+    L.end = Math.max(L.end || 0, L.t0 + (m.final_audio_proc_ms || 0)); this.cover(L); if (m.finished) { L.fin = true; this.drop(L); }
+  },
+  flush(L) { const u = L.buf; L.buf = null; if (!u || !u.t.trim()) return; const v = { session_id: this.sid, start_ms: Math.round(u.a), end_ms: Math.max(Math.round(u.a), Math.round(u.b)), speaker: u.sp ? "דובר " + u.sp : "", body: u.t.trim(), source: "live" }; this.Q.add({ k: "ins", t: "transcript_segments", v }); this.text = [...this.text, { s: v.speaker, b: v.body }].slice(-12); store.set("txt:" + this.sid, this.text); this.changed(); },
+  // רק מה שכבר נשמר נחשב מתומלל
+  cover(L) { const b = L.buf ? L.buf.a : Math.max(L.safe, L.end || 0); if (b <= L.safe) return; L.safe = b; const k = "cov:" + this.sid, C = store.get(k, []), x = C.find(y => y[0] === L.t0); x ? x[1] = b : C.push([L.t0, b]); store.set(k, C); },
+  drop(L, net) {
+    if (this.L !== L) return; clearTimeout(L.to); if (L.t0 != null) { this.flush(L); this.cover(L); } this.L = null; if (L.mr && L.mr.state !== "inactive") L.mr.stop(); if (L.ws) { L.ws.onclose = L.ws.onerror = L.ws.onmessage = null; try { L.ws.close(); } catch { } } if (L.done) L.done(); if (!this.on) return;
+    if (!navigator.onLine || net) { this.setLive("waiting"); return this.again(3000); } if (!L.ok) this.fails++;
+    if (this.fails >= T.limits.live_retries_before_fallback) return this.setLive("fallback"); this.setLive("connecting"); this.again(L.ok ? 500 : 2000);
+  },
+  again(ms) { clearTimeout(this.re); this.re = setTimeout(() => this.dial(), ms); },
+  setLive(s) { this.live = s; this.status(s === "waiting" ? "reconnecting" : "recording"); this.changed(); },
+  async stop(lost) {
+    if (!this.on) return this.stopping; this.on = false; clearInterval(this.rot); clearTimeout(this.re); document.removeEventListener("visibilitychange", this.vis); this.lost = !!lost;
+    this.Q.ops = this.Q.ops.filter((o, i) => (this.Q.busy && !i) || o.t !== "sessions"); this.Q.save();
+    return this.stopping = (async () => {
+      const L = this.L; if (L && L.ok && L.mr) { const end = new Promise(r => L.done = r); L.ending = true; if (L.mr.state !== "inactive") L.mr.stop(); await Promise.race([end, sleep(10000)]); } if (this.L) this.drop(this.L);
+      await this.chunk.end(false); this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); this.meter(); if (this.lock) this.lock.release().catch(() => { }); this.live = "off";
+      for (let i = 0; i < 15 && this.Q.ops.length && navigator.onLine; i++) await sleep(200);
+      this.changed(); Up.kick();
+    })();
+  }
+};
+function levelMeter(stream, f) {
+  const c = new (window.AudioContext || window.webkitAudioContext)(), a = c.createAnalyser(), s = c.createMediaStreamSource(stream), d = new Float32Array(a.fftSize = 2048); s.connect(a); if (c.state === "suspended") c.resume().catch(() => { });
+  const t = setInterval(() => { a.getFloatTimeDomainData(d); let x = 0; for (const v of d) x += v * v; const db = 10 * Math.log10(x / d.length + 1e-9); f(Math.max(0, Math.min(1, (db + 60) / 50))); }, 100);
+  return () => { clearInterval(t); s.disconnect(); c.close().catch(() => { }); };
+}
+// הודעה למשתתפים, סימון, הרשאת מיקרופון ובדיקת קול. מחזיר מיקרופון פתוח, או null
+const recSetup = () => new Promise(res => {
+  let stream = null, given = false, off = null, dead = false; const quit = () => { if (off) off(); off = null; };
+  const m = modal(h`<h2>הכנה להקלטה</h2><p class="hint">מקריאים למשתתפים:</p><p class="note big">${T.texts.recording_notice}</p><label class="chk"><input type="checkbox" id="rk"> ${T.texts.recording_checkbox}</label><div id="rt"></div><div class="row end"><button class="btn" data-x>ביטול</button><button class="btn" id="rc" disabled>בדיקת קול</button><button class="btn gold" id="rs" disabled>${T.buttons.start_recording}</button></div>`, { sticky: true, onclose: () => { dead = true; quit(); if (!given && stream) stream.getTracks().forEach(t => t.stop()); res(given ? stream : null); } });
+  const E = s => $(s, m.el), box = E("#rt"); let ready = false; const upd = () => { E("#rc").disabled = !E("#rk").checked || !!off; E("#rs").disabled = !E("#rk").checked || !ready; }; E("#rk").onchange = upd;
+  E("#rs").onclick = () => { given = true; m.close(); };
+  E("#rc").onclick = async () => {
+    E("#rc").disabled = true; box.innerHTML = '<p class="hint">מחכים לאישור המיקרופון בדפדפן...</p>';
+    try { if (!stream || !stream.active) stream = await Rec.mic(); } catch (e) { console.error("mic", e); if (dead) return; box.innerHTML = val(h`<p class="err">${e.name === "NotFoundError" ? "לא נמצא מיקרופון. חברו מיקרופון ונסו שוב." : T.texts.mic_help}</p>`); E("#rc").textContent = "ניסיון נוסף"; return upd(); }
+    if (dead) return stream.getTracks().forEach(t => t.stop());
+    ready = false; let voiced = 0; const t0 = Date.now(), sec = window.MM_CHECK || T.limits.sound_check_seconds;
+    box.innerHTML = val(h`<p>דברו כרגיל, גם מהמקום הרחוק ביותר בשולחן. <b id="rl"></b></p><div class="meter"><i id="rm"></i></div>`);
+    off = levelMeter(stream, l => { const i = E("#rm"); if (!i) return; i.style.width = l * 100 + "%"; if (l > .3) voiced += .1; const left = Math.ceil(sec - (Date.now() - t0) / 1000); E("#rl").textContent = left > 0 ? `עוד ${left} שניות` : ""; if (left > 0) return;
+      quit(); const good = voiced >= sec * .15; ready = true; box.innerHTML = val(good ? h`<p class="ok">${T.texts.sound_ok}</p>` : h`<p class="err">${T.texts.sound_bad}</p><p class="hint">אפשר לבדוק שוב, או להתחיל בכל זאת.</p>`); E("#rc").textContent = "בדיקה חוזרת"; upd(); }); upd();
+  };
+});
+// פס קבוע בתחתית, כשעוברים לדף אחר באמצע הקלטה
+function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !== "#/room/" + Rec.sid; if (!show) { if (b) b.remove(); return; } if (!b) { b = document.createElement("a"); b.id = "recbar"; b.className = "noprint"; document.body.append(b); } b.href = "#/room/" + Rec.sid; b.textContent = "ההקלטה פועלת. חזרה לחדר הקבוצה"; }
+addEventListener("rec", recBar); addEventListener("hashchange", recBar);
+addEventListener("beforeunload", e => { if (Rec.on) { e.preventDefault(); e.returnValue = ""; } });
+const mmss = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
+async function showTranscript(sid) {
+  const L = []; for (let p = 0; ; p += 1000) { const d = await q(sb.from("transcript_segments").select("start_ms,speaker,body").eq("session_id", sid).order("start_ms").order("id").range(p, p + 999)); L.push(...d); if (d.length < 1000) break; }
+  modal(h`<h2>תמלול הדיון</h2><p class="hint">התמלול אוטומטי, ויש בו שגיאות. מספרי הדוברים עלולים להתחלף באמצע.</p>${L.length ? h`<div class="scroll tall">${L.map(x => h`<p><small dir="ltr">${mmss(x.start_ms)}</small> <b>${x.speaker}</b> ${x.body}</p>`)}</div>` : h`<p class="empty">עוד אין תמלול.</p>`}<div class="row end"><button class="btn main" data-x>סגירה</button></div>`, { wide: true });
+}
+const sumView = s => s && s.enough ? h`<div class="sum"><small>סיכום אוטומטי, לא נבדק</small><p>${s.challenge}</p>${s.inquiry.length > 0 && h`<b>מהחקר</b><ul>${s.inquiry.map(x => h`<li>${x}</li>`)}</ul>`}${s.insights.length > 0 && h`<b>תובנות ועצות</b><ul>${s.insights.map(x => h`<li>${x}</li>`)}</ul>`}</div>` : "";
 
 // חדר הקבוצה. המצב נשמר גם במחשב, והשינויים עומדים בתור עד שהם נשמרים במסד
 const stagesOf = m => (m.stages && m.stages.length === 5 ? m.stages : SET.stages_default) || T.stages;
@@ -249,11 +407,11 @@ class Queue {
 }
 ROUTES.room = async (v, [sid], live) => {
   const lk = "room:" + sid, NET = { ok: "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
-  let R = null, tick, beeped = null, pick = null;
+  let R = null, tick, aiT, beeped = null, pick = null, svc = null, ending = false, running = null;
   const Q = new Queue("q:" + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
   Q.onfail = () => load().then(draw).catch(() => { });
   const warn = e => { if (Q.ops.length) { e.preventDefault(); e.returnValue = ""; } };
-  addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); removeEventListener("beforeunload", warn); keep(); };
+  addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); clearInterval(aiT); removeEventListener("rec", recPanel); removeEventListener("beforeunload", warn); keep(); };
   const keep = () => R && store.set(lk, R);
   async function load() {
     const s = await q(sb.from("sessions").select("*").eq("id", sid).maybeSingle()); if (!s) { R = null; return; }
@@ -262,7 +420,7 @@ ROUTES.room = async (v, [sid], live) => {
     if (!m || m.status !== "open" || s.leader_id !== ME.id) { R = { s, m, g }; return; }
     const by = t => q(sb.from(t).select("*").eq("session_id", sid));
     const [att, ch, notes, con, mem, past, bank] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain"))]);
-    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt };
+    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt, prop: R && R.prop };
     keep();
   }
   async function previous(s, m) {
@@ -277,6 +435,9 @@ ROUTES.room = async (v, [sid], live) => {
   if (Q.ops.length) await Q.flush();
   try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
   if (!live()) { Q.stop(); return; }
+  // האם השרת מוכן להקלטה ולסיכומים
+  if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
+  const canRec = () => R.m.recording_enabled && svc && svc.stt && recOk(), recorded = () => R.s.recording_status !== "none";
   const cur = () => R.ch.find(c => c.id === R.s.current_challenge_id);
   const upS = x => { Object.assign(R.s, x); Q.add({ k: "upd", t: "sessions", id: sid, v: x }); };
   const upC = (c, x) => { Object.assign(c, x); keep(); Q.add({ k: "upd", t: "challenges", id: c.id, v: x }); };
@@ -290,9 +451,29 @@ ROUTES.room = async (v, [sid], live) => {
     if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${R.s.leader_id !== ME.id ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
     const st = R.s.status;
     v.innerHTML = val(h`<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${stBadge("session", st)}</div></div>
-      <div id="att"></div><div id="body"></div>`);
-    attendance(st === "pending"); ({ pending, active, concluding, done })[st]();
+      <div id="rec"></div><div id="att"></div><div id="body"></div>`);
+    attendance(st === "pending"); recPanel(); clearInterval(aiT); ({ pending, active, concluding, done })[st]();
   }
+  async function record() {
+    if (Rec.on) return toast("כבר פועלת הקלטה בדיון אחר", true); const stream = await recSetup(); if (!stream) return false; begin(stream); return true;
+  }
+  function begin(stream) { const v = { recording_status: "recording" }; if (!R.s.recording_started_at) v.recording_started_at = new Date().toISOString(); upS(v); keep(); Rec.start(sid, Date.parse(R.s.recording_started_at), stream); recPanel(); }
+  let tried = false;
+  function recPanel() {
+    const box = $("#rec"); if (!box || !R.s || !R.att) return; const on = Rec.on && Rec.sid === sid; if (on && R.s.recording_status !== Rec.st) { R.s.recording_status = Rec.st || "recording"; keep(); }
+    if (R.s.status !== "active" || ending) { box.innerHTML = ""; return; }
+    if (on) { const w = { on: "התמלול החי פועל", connecting: "מתחבר לתמלול. בינתיים ההקלטה נשמרת", waiting: "אין אינטרנט. ההקלטה נשמרת במחשב, ותתומלל כשהחיבור יחזור", fallback: "התמלול החי אינו זמין. התמלול יתקבל מתוך ההקלטה, באיחור של כמה דקות", off: "" }[Rec.live], was = $("details", box);
+      box.innerHTML = val(h`<section class="card recon"><div class="row"><span class="dot ${Rec.live === "waiting" ? "w" : ""}"></span><b>${T.statuses.recording[Rec.st || "recording"]}</b><span class="hint grow" role="status">${w}</span><div class="meter sm"><i id="lv"></i></div><button class="btn sm" id="rx">עצירת ההקלטה</button></div><p class="warn">${T.texts.recording_warning}</p>${Rec.text.length > 0 && h`<details ${new Raw(was && was.open ? "open" : "")}><summary>מה נקלט עד עכשיו</summary><div class="live">${Rec.text.slice(-6).map(x => h`<p><b>${x.s}</b> ${x.b}</p>`)}</div></details>`}</section>`);
+      $("#rx").onclick = async () => { if (!await ask("לעצור את ההקלטה? הדיון ימשיך כרגיל, ומה שהוקלט עד עכשיו יישמר.", "עצירה")) return; await halt(); }; return; }
+    if (!canRec()) { box.innerHTML = recorded() && !recOk() ? val(h`<p class="note">הדפדפן הזה אינו תומך בהקלטה. מומלץ Chrome או Edge.</p>`) : ""; return; }
+    const cut = recorded() && R.s.recording_status !== "stopped";
+    box.innerHTML = val(h`<p class="note row"><span class="grow">${cut ? "ההקלטה אינה פועלת כרגע. מה שהוקלט עד עכשיו נשמר." : recorded() ? T.statuses.recording.stopped : "הדיון מתקיים בלי הקלטה."}</span><button class="btn sm ${cut ? "main" : ""}" id="rg">${recorded() ? "המשך ההקלטה" : T.buttons.start_recording}</button></p>`);
+    $("#rg").onclick = async () => { if (Rec.stopping) await Rec.stopping; if (cut) { try { begin(await Rec.mic()); } catch (e) { console.error(e); toast(T.texts.mic_help, true); } } else record(); };
+    // אחרי רענון ממשיכים לבד, אם הדפדפן כבר אישר את המיקרופון
+    if (cut && !tried && !Rec.on) { tried = true; Rec.mic().then(s => { if (live() && R.s.status === "active" && !Rec.on) begin(s); else s.getTracks().forEach(t => t.stop()); }).catch(e => console.error("resume", e)); }
+  }
+  async function halt() { tried = true; await Rec.stop(); upS({ recording_status: "stopped" }); recPanel(); }
+  addEventListener("rec", recPanel);
   function attendance(open) {
     const box = $("#att"), was = $("details", box); const o = was ? was.open : open;
     const find = id => R.att.find(a => a.profile_id === id);
@@ -311,8 +492,10 @@ ROUTES.room = async (v, [sid], live) => {
   function pending() {
     refreshPeople = () => { }; const p = R.prev;
     $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => h`<li>${c.body}</li>`)}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
-      <section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p><button class="btn gold big" id="go">מתחילים את הדיון</button></section>`);
-    $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
+      <section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">הכנת ההקלטה והתחלה</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">מתחילים את הדיון</button>`}</section>`);
+    if ($("#gr")) $("#gr").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; const stream = await recSetup(); if (!stream) return; go(); begin(stream); };
+    const go = () => { R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
+    $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; go(); };
   }
   function timer(from, minutes, key) {
     const el = $("#clock"); if (!el) return; const t0 = Date.parse(from), tot = minutes * 60;
@@ -345,12 +528,38 @@ ROUTES.room = async (v, [sid], live) => {
     $$("[data-dn]").forEach(b => b.onclick = () => { R.notes = R.notes.filter(x => x.id !== b.dataset.dn); Q.add({ k: "del", t: "notes", id: b.dataset.dn }); active2(); });
     const go = k => { note(); flushPend(); const t = { ...c.stage_times }; if (!t[k]) t[k] = new Date().toISOString(); upC(c, { stage_times: t }); upS({ current_stage: k }); draw(); scrollTo(0, 0); };
     if ($("#nx")) $("#nx").onclick = () => go(n + 1); if ($("#bk")) $("#bk").onclick = () => go(n - 1);
-    if ($("#an")) $("#an").onclick = () => { note(); flushPend(); R.pickAt = new Date().toISOString(); upS({ current_stage: null }); draw(); scrollTo(0, 0); };
+    if ($("#an")) $("#an").onclick = () => { note(); flushPend(); if (recorded() && svc && svc.ai) setTimeout(() => ai({ action: "summarize", session_id: sid, challenge_id: c.id }).catch(e => console.error("summary", e)), 30000); R.pickAt = new Date().toISOString(); upS({ current_stage: null }); draw(); scrollTo(0, 0); };
     if ($("#en")) $("#en").onclick = async () => { if (!await ask("לסיים את הדיון ולעבור לכתיבת המסקנות?", T.buttons.end_session)) return; note(); flushPend(); finish(); };
     timer(c.stage_times[n] || new Date().toISOString(), s.minutes, c.id + n);
     function active2() { flushPend(); pend = []; clearInterval(tick); keep(); active(); }
   }
-  function finish() { R.s.status = "concluding"; Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: null }, want: "concluding" }); draw(); scrollTo(0, 0); }
+  async function finish() {
+    if (ending) return; ending = true; let n = null; clearInterval(tick);
+    if (recorded()) { recPanel(); $("#body").innerHTML = '<section class="card center"><h2>סוגרים את ההקלטה</h2><p>עוד כמה שניות. אל תסגרו את הדף.</p></section>'; if (Rec.on && Rec.sid === sid) await Rec.stop(); else if (Rec.stopping) await Rec.stopping; n = await Up.total(sid); R.s.recording_status = "stopped"; if (svc && svc.ai) R.prop = { st: "wait", at: Date.now() }; }
+    ending = false; R.s.status = "concluding"; keep(); Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: n }, want: "concluding" }); if (!live()) return; draw(); scrollTo(0, 0);
+  }
+  // ===== הצעות למסקנות מתוך ההקלטה =====
+  async function aiStep() {
+    const box = $("#aip"); if (!box || !R.prop) return; const p = R.prop, L = await Up.left(sid).catch(() => ({ up: 0, all: 0 })); if (!$("#aip")) return;
+    const up = L.up > 0 && h`<p class="warn">${T.texts.upload_warning}. נשארו ${L.up} מקטעים.</p>`, left = Rec.Q && Rec.sid === sid ? Rec.Q.ops.length : 0;
+    if (p.st === "wait") {
+      box.innerHTML = val(h`<div class="help"><h3>מכינים הצעות למסקנות</h3><p>${navigator.onLine ? L.all ? "משלימים את התמלול. אפשר כבר להתחיל לכתוב." : "קוראים את התמלול. אפשר כבר להתחיל לכתוב." : "אין חיבור לאינטרנט. אפשר לכתוב את המסקנות לבד."}</p>${up}</div>`);
+      const late = Date.now() - p.at > T.limits.wait_for_transcript_minutes * 60000; if (Q.ops.length || !navigator.onLine) { if (late) { p.st = "failed"; keep(); } return; } if ((L.all || left) && !late) return;
+      p.st = "work"; p.part = L.all > 0; keep(); running = p; propose(p); return aiStep();
+    }
+    if (p.st === "work") box.innerHTML = val(h`<div class="help"><h3>מכינים הצעות למסקנות</h3><p>בדרך כלל עד דקה. אפשר כבר להתחיל לכתוב.</p>${up}</div>`);
+    if (p.st === "failed") { box.innerHTML = val(h`<div class="help"><p>${T.texts.summary_failed}</p>${p.err && h`<p class="hint">${p.err}</p>`}${up}<button class="btn sm" id="ag">ניסיון נוסף</button></div>`); $("#ag").onclick = () => { R.prop = { st: "wait", at: Date.now() }; keep(); aiStep(); }; }
+    if (p.st === "done") { const free = p.list.filter(b => !R.con.some(c => c.body.trim() === b)); box.innerHTML = val(h`${p.filled && h`<p class="note">ההצעות נכתבו אוטומטית מתוך ההקלטה. קראו אותן, תקנו ומחקו לפני האישור.</p>`}${p.part && h`<p class="note">${T.texts.partial_transcript}</p>`}${!p.filled && free.length > 0 && h`<div class="help"><h3>הצעות מתוך ההקלטה</h3><ul>${free.map(b => h`<li>${b} <button class="lnk" data-ab="${b}">הוספה כמסקנה</button></li>`)}</ul></div>`}${up}`);
+      $$("[data-ab]", box).forEach(b => b.onclick = () => addCon(b.dataset.ab)); if (!L.all) clearInterval(aiT); }
+  }
+  let addCon = () => { };
+  async function propose(p) {
+    try { for (const r of await Promise.allSettled(R.ch.map(c => ai({ action: "summarize", session_id: sid, challenge_id: c.id })))) if (r.status === "rejected") { console.error("summary", r.reason); p.err = r.reason.he || ""; }
+      const r = await ai({ action: "conclusions", session_id: sid }); p.list = r.conclusions; p.st = "done"; }
+    catch (e) { console.error("propose", e); p.st = "failed"; p.err = p.err || e.he || ""; }
+    if (R.prop !== p) return; keep(); if (!live() || R.s.status !== "concluding") return;
+    if (p.st === "done" && R.con.every(c => c.nw && !c.body.trim())) { p.filled = true; R.con = p.list.map((b, i) => ({ id: uid(), position: i + 1, body: b })); R.con.forEach(c => Q.add({ k: "ins", t: "conclusions", v: { id: c.id, session_id: sid, position: c.position, body: c.body } })); keep(); concluding(); } else aiStep();
+  }
   function choose() {
     refreshPeople = () => { }; if (!R.pickAt) R.pickAt = new Date().toISOString(); const S = stagesOf(R.m); pick = null;
     const src = [["desk", "אתגר שאחד המנהלים מביא מהמוסד שלו"], ["bank", "נקודה מוכנה, לפי תחומים"], ["topic", R.m.topic || "למפגש הזה לא הוגדר נושא"]];
@@ -373,13 +582,14 @@ ROUTES.room = async (v, [sid], live) => {
     timer(R.pickAt, S[0].minutes, "p" + R.ch.length);
   }
   function concluding(focus) {
-    refreshPeople = () => { }; if (!R.con.length) R.con = [1, 2, 3].map(p => ({ id: uid(), position: p, body: "", nw: true }));
+    refreshPeople = () => { }; clearInterval(aiT); if (!R.prop && recorded() && svc && svc.ai && !R.con.length) R.prop = { st: "wait", at: Date.now() }; if (R.prop && R.prop.st === "work" && running !== R.prop) R.prop = { st: "wait", at: Date.now() };
+    if (!R.con.length) R.con = [1, 2, 3].map(p => ({ id: uid(), position: p, body: "", nw: true }));
     const tk = R.ch.filter(c => c.takeaway);
-    $("#body").innerHTML = val(h`<section class="card"><h2>מסקנות הקבוצה</h2><p class="instr">${T.texts.conclusions_recommended}. כל מסקנה במשפט אחד, שמנהל אחר יכול לפעול לפיו. ${T.texts.free_text_hint}</p>
+    $("#body").innerHTML = val(h`<section class="card"><h2>מסקנות הקבוצה</h2><p class="instr">${T.texts.conclusions_recommended}. כל מסקנה במשפט אחד, שמנהל אחר יכול לפעול לפיו. ${T.texts.free_text_hint}</p><div id="aip"></div>
       <ol class="edit">${R.con.map((c, i) => h`<li><textarea data-c="${c.id}" rows="2" maxlength="400" aria-label="מסקנה ${i + 1}">${c.body}</textarea><span class="mv"><button class="btn sm" data-up="${i}" aria-label="העלאה" ${new Raw(i ? "" : "disabled")}>▲</button><button class="btn sm" data-dw="${i}" aria-label="הורדה" ${new Raw(i < R.con.length - 1 ? "" : "disabled")}>▼</button><button class="btn sm" data-rm="${i}">מחיקה</button></span></li>`)}</ol>
       ${R.con.length < 5 && h`<button class="btn sm" id="ad">הוספת מסקנה</button>`}
       ${tk.length > 0 && h`<div class="help"><h3>מה המציגים לקחו בדיון הזה</h3><ul>${tk.map((c, i) => h`<li>${c.takeaway} <button class="lnk" data-tk="${c.id}">הוספה כמסקנה</button></li>`)}</ul></div>`}
-      <div class="row end"><button class="btn gold big" id="ok">${T.buttons.approve}</button></div></section>`);
+      <div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn gold big" id="ok">${T.buttons.approve}</button></div></section>`);
     const sync = c => { const b = c.body.trim(); if (c.nw && b) { c.nw = false; Q.add({ k: "ins", t: "conclusions", v: { id: c.id, session_id: sid, position: c.position, body: b } }); } else if (!c.nw && b) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { body: b, position: c.position } }); else if (!c.nw) { c.nw = true; Q.add({ k: "del", t: "conclusions", id: c.id }); const n = uid(), el = $(`[data-c="${c.id}"]`); c.id = n; if (el) el.dataset.c = n; } keep(); };
     const re = f => { flushPend(); pend = []; R.con.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; if (!c.nw) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } }); keep(); concluding(f); };
     $$("textarea[data-c]").forEach((t, i) => { const c = R.con[i], d = deb(() => sync(c)); t.oninput = () => { c.body = t.value; keep(); d(); }; });
@@ -387,18 +597,22 @@ ROUTES.room = async (v, [sid], live) => {
     $$("[data-up]").forEach(b => b.onclick = () => sw(+b.dataset.up, +b.dataset.up - 1)); $$("[data-dw]").forEach(b => b.onclick = () => sw(+b.dataset.dw, +b.dataset.dw + 1));
     $$("[data-rm]").forEach(b => b.onclick = async () => { const c = R.con[+b.dataset.rm]; if (c.body.trim() && !await ask("למחוק את המסקנה?", "מחיקה")) return; flushPend(); R.con = R.con.filter(x => x !== c); if (!c.nw) Q.add({ k: "del", t: "conclusions", id: c.id }); re(); });
     if ($("#ad")) $("#ad").onclick = () => { flushPend(); R.con.push({ id: uid(), position: R.con.length + 1, body: "", nw: true }); re(R.con.length - 1); };
-    $$("[data-tk]").forEach(b => b.onclick = () => { flushPend(); const x = R.ch.find(c => c.id === b.dataset.tk); let e = R.con.find(c => !c.body.trim()); if (!e) { if (R.con.length >= 5) return toast("אפשר עד 5 מסקנות", true); e = { id: uid(), position: R.con.length + 1, nw: true }; R.con.push(e); } e.body = x.takeaway.slice(0, 400); sync(e); re(); });
+    $$("[data-tk]").forEach(b => b.onclick = () => { flushPend(); const x = R.ch.find(c => c.id === b.dataset.tk); addCon(x.takeaway); });
+    addCon = b => { flushPend(); let e = R.con.find(c => !c.body.trim()); if (!e) { if (R.con.length >= 5) return toast("אפשר עד 5 מסקנות", true); e = { id: uid(), position: R.con.length + 1, nw: true }; R.con.push(e); } e.body = b.slice(0, 400); sync(e); re(); };
+    if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid)); if (R.prop) { aiStep(); aiT = setInterval(aiStep, 3000); }
     if (focus != null) { const t = $$("textarea[data-c]")[focus]; if (t) t.focus(); }
     $("#ok").onclick = async () => { flushPend(); const full = R.con.filter(c => c.body.trim()); if (!full.length) return toast("כתבו לפחות מסקנה אחת", true);
       if (!await ask(full.length < 3 ? `נכתבו ${full.length === 1 ? "מסקנה אחת" : "2 מסקנות"}. ${T.texts.conclusions_recommended}. לשלוח בכל זאת?` : "לאשר ולשלוח את המסקנות למליאה?", "אישור ושליחה")) return;
-      R.con = full; full.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } c.status = "approved"; }); R.s.status = "done"; Q.add({ k: "rpc", n: "app_approve_conclusions", a: { p_session: sid }, want: "done" }); draw(); scrollTo(0, 0); };
+      R.con = full; full.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } c.status = "approved"; }); R.s.status = "done"; Q.add({ k: "rpc", n: "app_approve_conclusions", a: { p_session: sid }, want: "done" }); if (recorded()) setTimeout(() => ai({ action: "cleanup" }).catch(() => { }), 8000); draw(); scrollTo(0, 0); };
   }
   function done() {
     refreshPeople = () => { };
-    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => h`<li>${c.body}</li>`)}</ol><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end"><button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => h`<li>${c.body}</li>`)}</ol><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid));
     $("#ro").onclick = async () => { if (!await ask("לפתוח את המסקנות לתיקון? הן יוסרו מהמליאה עד לאישור חוזר.", T.buttons.reopen)) return; R.s.status = "concluding"; R.con.forEach(c => c.status = "draft"); Q.add({ k: "rpc", n: "app_reopen_conclusions", a: { p_session: sid }, want: "concluding" }); draw(); };
   }
   draw(); Q.flush();
+  const lv = setInterval(() => { const i = $("#lv"); if (i) i.style.width = Rec.level * 100 + "%"; }, 150), lo = leave; leave = () => { clearInterval(lv); lo(); };
 };
 
 const pickMeeting = async id => { const ms = await q(sb.from("meetings").select("*").neq("status", "draft").order("meeting_date", { ascending: false }).limit(30)); return { ms, m: id ? ms.find(x => x.id === id) : ms.find(x => x.status === "open") || ms[0] }; };
@@ -412,28 +626,32 @@ ROUTES.board = async (v, [id], live) => {
   v.innerHTML = val(h`<div class="h-row"><div><h1>לוח מפגש חי</h1><p>${meetSel(ms, m, "board")} ${stBadge("meeting", m.status)}</p></div><div class="row"><small id="upd" class="hint"></small><a class="btn main" href="#/plenary/${m.id}">מסך מליאה</a></div></div>
     <div class="card scroll"><table><thead><tr><th>קבוצה</th><th>מוביל</th><th>נוכחים</th><th>אתגר</th><th>שלב</th><th>הקלטה</th><th>מצב</th></tr></thead><tbody id="tb"></tbody></table></div>
     <section class="card" id="th"></section>`);
-  const S = stagesOf(m);
+  const S = stagesOf(m); let TH = null;
   const f = async () => { try { const r = await rpc("app_live_board", { p_meeting: m.id }); if (!live()) return;
-    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
+    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); if (TH) TH(r); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
   await f(); if (!live()) return; poll(f, T.limits.live_board_refresh_seconds * 1000);
-  themes($("#th"), m, live);
+  TH = await themes($("#th"), m, live);
 };
 async function themes(box, m, live) {
   const [L0, ss, cs] = [await q(sb.from("plenary_themes").select("*").eq("meeting_id", m.id).order("position")), await q(sb.from("sessions").select("id,group_id,status").eq("meeting_id", m.id)), null]; if (!live()) return; let L = L0;
-  const miss = ss.filter(s => s.status !== "done").map(s => ME.groups.find(g => g.id === s.group_id)?.name).filter(Boolean);
+  let miss = ss.filter(s => s.status !== "done").map(s => ME.groups.find(g => g.id === s.group_id)?.name).filter(Boolean); const kM = "themes:" + m.id; let src = [];
+  const late = () => store.get(kM, []).filter(n => !miss.includes(n));
   const draw = () => {
-    box.innerHTML = val(h`<h2>${T.buttons.themes}</h2><p class="instr">כאן כותבים ומתקנים. במסך המליאה מופיעים רק קווים שסומנו להצגה.</p>${miss.length > 0 && L.length > 0 && h`<p class="note">${T.texts.themes_missing_groups.replace("{groups}", miss.join(", "))}</p>`}
-      <ol class="edit">${L.map((x, i) => h`<li><textarea data-t="${i}" rows="2" maxlength="400" aria-label="קו משותף ${i + 1}">${x.body}</textarea><span class="mv"><label class="chk"><input type="checkbox" data-a="${i}" ${new Raw(x.status === "approved" ? "checked" : "")}> להצגה</label><button class="btn sm" data-r="${i}">מחיקה</button></span></li>`)}</ol>
+    box.innerHTML = val(h`<h2>${T.buttons.themes}</h2><p class="instr">כאן כותבים ומתקנים. במסך המליאה מופיעים רק קווים שסומנו להצגה.</p><p><button class="btn" id="tg" ${new Raw(m.status === "draft" ? "disabled" : "")}>הצעת קווים מתוך המסקנות המאושרות</button></p>${late().length > 0 && h`<p class="note">אישרו בינתיים: ${late().join(", ")}. אפשר ליצור הצעה חדשה שכוללת אותן.</p>`}${miss.length > 0 && L.length > 0 && h`<p class="note">${T.texts.themes_missing_groups.replace("{groups}", miss.join(", "))}</p>`}
+      <ol class="edit">${L.map((x, i) => h`<li><textarea data-t="${i}" rows="2" maxlength="400" aria-label="קו משותף ${i + 1}">${x.body}</textarea>${src[i] && h`<small class="hint">עלה ב: ${src[i].join(", ")}</small>`}<span class="mv"><label class="chk"><input type="checkbox" data-a="${i}" ${new Raw(x.status === "approved" ? "checked" : "")}> להצגה</label><button class="btn sm" data-r="${i}">מחיקה</button></span></li>`)}</ol>
       ${L.length < 5 && h`<form class="row" id="tf"><input name="b" maxlength="400" placeholder="קו משותף חדש" aria-label="קו משותף חדש" required><button class="btn">הוספה</button></form>`}`);
     $$("[data-t]", box).forEach(t => t.onchange = async () => { const x = L[t.dataset.t], b = t.value.trim(); if (!b) { t.value = x.body; return; } try { await q(sb.from("plenary_themes").update({ body: b }).eq("id", x.id)); x.body = b; toast("נשמר"); } catch (e) { toast(heErr(e), true); } });
     $$("[data-a]", box).forEach(c => c.onchange = async () => { const x = L[c.dataset.a], s = c.checked ? "approved" : "draft"; try { await q(sb.from("plenary_themes").update({ status: s }).eq("id", x.id)); x.status = s; } catch (e) { c.checked = !c.checked; toast(heErr(e), true); } });
-    $$("[data-r]", box).forEach(b => b.onclick = () => busy(b, async () => { const x = L[b.dataset.r]; if (!await ask("למחוק את הקו?", "מחיקה")) return; await q(sb.from("plenary_themes").delete().eq("id", x.id)); L = L.filter(y => y !== x); draw(); }));
+    $$("[data-r]", box).forEach(b => b.onclick = () => busy(b, async () => { const x = L[b.dataset.r]; if (!await ask("למחוק את הקו?", "מחיקה")) return; await q(sb.from("plenary_themes").delete().eq("id", x.id)); L = L.filter(y => y !== x); src = []; draw(); }));
+    $("#tg", box).onclick = e => busy(e.target, async () => { if (L.length && !await ask(T.texts.themes_overwrite, "יצירה מחדש")) return; const b = $("#tg", box); b.textContent = "מכין הצעה, עד דקה..."; let r; try { r = await ai({ action: "themes", meeting_id: m.id }); } catch (x) { b.textContent = "הצעת קווים מתוך המסקנות המאושרות"; throw x; }
+      if (!r.themes.length) { draw(); return toast("לא נמצאו קווים משותפים. אפשר להקליד", true); } const old = L.map(x => x.id), rows = await q(sb.from("plenary_themes").insert(r.themes.map((x, i) => ({ meeting_id: m.id, position: 100 + i, body: x.text }))).select()); if (old.length) await q(sb.from("plenary_themes").delete().in("id", old)); L = rows.sort((a, b) => a.position - b.position); src = r.themes.map(x => x.groups); store.set(kM, miss); draw(); });
     const tf = $("#tf", box); if (tf) tf.onsubmit = e => { e.preventDefault(); const b = tf.b.value.trim(); if (b) busy($("button", tf), async () => { L.push(...await q(sb.from("plenary_themes").insert({ meeting_id: m.id, position: Math.max(0, ...L.map(x => x.position)) + 1, body: b }).select())); draw(); $("#tf input", box)?.focus(); }); };
   }; draw();
+  return r => { const n = r.filter(x => x.session_status !== "done").map(x => x.group_name); if (n.join() !== miss.join() && !box.contains(document.activeElement)) { miss = n; draw(); } };
 }
 async function meetingData(m) {
   const ss = await q(sb.from("sessions").select("id,group_id,leader_id,status").eq("meeting_id", m.id)); const ids = ss.map(s => s.id), none = Promise.resolve([]);
-  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("session_id,title,takeaway,presenter_id,position").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
+  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("session_id,title,takeaway,presenter_id,position,summary").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
   const pos = id => ME.groups.findIndex(g => g.id === id);
   return { th, L: ss.sort((a, b) => pos(a.group_id) - pos(b.group_id)).map(s => ({ s, g: ME.groups.find(g => g.id === s.group_id)?.name || "", c: s.status === "done" ? cs.filter(c => c.session_id === s.id) : [], ch: ch.filter(c => c.session_id === s.id) })) };
 }
@@ -463,7 +681,7 @@ ROUTES.past = async (v, [id], live) => {
     <h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>
     ${D.th.length > 0 && h`<section class="card hero2"><h2>${T.buttons.themes}</h2><ol class="concl">${D.th.map(c => h`<li>${c.body}</li>`)}</ol></section>`}
     ${D.L.map(x => h`<section class="card"><h2>${x.g}</h2><p class="hint">${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol class="concl">${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>אין מסקנות מאושרות.</p>`}
-      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}</li>`)}</ul></details>`}</section>`)}
+      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}${sumView(c.summary)}</li>`)}</ul></details>`}</section>`)}
     ${!isStaff() && h`<p class="hint">מקבוצות אחרות מוצגות מסקנות מאושרות בלבד.</p>`}`);
 };
 ROUTES.reports = async (v, a, live) => {
@@ -517,9 +735,9 @@ async function meetingForm(v, id, live) {
     <section class="card"><h2>הקבוצות והמובילים</h2>${ss.length ? h`<ul class="items plain">${ss.sort((a, b) => ME.groups.findIndex(g => g.id === a.group_id) - ME.groups.findIndex(g => g.id === b.group_id)).map(s => h`<li><b>${ME.groups.find(g => g.id === s.group_id)?.name}</b>${isAdmin() ? h`<select data-l="${s.id}" aria-label="מוביל"><option value="">עוד לא נקבע מוביל</option>${leaders(s).map(p => h`<option value="${p.id}" ${new Raw(p.id === s.leader_id ? "selected" : "")}>${nm(p.id)}${p.id === ME.id ? " (אני)" : ""}</option>`)}</select>` : h`<span>${nm(s.leader_id) || "עוד לא נקבע"}</span>`}</li>`)}</ul><p class="hint">המוביל הוא ראש הח'. כאן ממנים ממלא מקום, או את עצמכם. למוביל צריכה להיות כניסה לאתר.</p>` : h`<p>אין קבוצות פעילות.</p>`}</section>`}
     <form class="card" id="mf"><h2>פרטים</h2><fieldset ${new Raw(ed ? "" : "disabled")} class="bare"><div class="grid2"><label>שם המפגש<input name="title" value="${m.title}" required maxlength="100"></label><label>תאריך<input name="meeting_date" type="date" value="${m.meeting_date}" required></label><label>מקום<input name="place" value="${m.place}" maxlength="100"></label><label>נושא המפגש<input name="topic" value="${m.topic}" maxlength="120" placeholder="אפשר להשאיר ריק"></label>
       <label>סוג<select name="kind">${op("kind", "regular", "רגיל")}${op("kind", "trial", "ניסיון (לא נכנס לדוחות)")}</select></label><label>משתתפים<select name="audience" ${new Raw(nw ? "" : "disabled")}>${op("audience", "regular", "כל הקבוצות")}${op("audience", "heads", "קבוצת ראשי הח' בלבד")}</select></label></div>
-      <p class="note">ההקלטה תתווסף בשלב הבנייה הבא. בינתיים ראש הח' מקליד את המסקנות.</p>${stageFields(m.stages.length === 5 ? m.stages : T.stages)}</fieldset>${ed && h`<div class="row end"><button class="btn main big">${nw ? "יצירת המפגש" : "שמירה"}</button></div>`}</form>`);
+      <label class="chk"><input type="checkbox" name="rec" ${new Raw(m.recording_enabled ? "checked" : "")}> לאפשר הקלטה ותמלול במפגש הזה</label><p class="hint">כל ראש ח' בוחר בחדר שלו אם להקליט. הקול נמחק אחרי התמלול ואישור המסקנות, ולכל המאוחר אחרי שבוע.</p>${stageFields(m.stages.length === 5 ? m.stages : T.stages)}</fieldset>${ed && h`<div class="row end"><button class="btn main big">${nw ? "יצירת המפגש" : "שמירה"}</button></div>`}</form>`);
   function leaders(s) { const mem = ME.members.filter(x => x.group_id === s.group_id).map(x => x.profile_id), o = Object.values(P).filter(p => p.active), r = p => p.id === s.leader_id ? 0 : mem.includes(p.id) ? 1 : p.id === ME.id ? 2 : 3; return o.sort((a, b) => r(a) - r(b) || nm(a.id).localeCompare(nm(b.id), "he")); }
-  $("#mf").onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), row = { title: f.title.trim(), meeting_date: f.meeting_date, place: f.place.trim(), topic: f.topic.trim(), kind: f.kind, stages: readStages(f) };
+  $("#mf").onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), row = { title: f.title.trim(), meeting_date: f.meeting_date, place: f.place.trim(), topic: f.topic.trim(), kind: f.kind, recording_enabled: !!f.rec, stages: readStages(f) };
     busy($(".main", e.target), async () => { if (nw) { const [r] = await q(sb.from("meetings").insert({ ...row, audience: f.audience }).select("id")); toast("המפגש נוצר"); location.hash = "#/meetings/" + r.id; } else { await q(sb.from("meetings").update(row).eq("id", id)); toast("נשמר"); route(); } }); };
   $$("[data-go]").forEach(b => b.onclick = () => busy(b, async () => { const s = b.dataset.go, re = m.status === "closed"; const nol = ss.filter(x => !x.leader_id).length;
     if (!await ask(s === "closed" ? "לסגור את המפגש? הנוכחות והמסקנות יינעלו." : re ? "לפתוח מחדש? אפשר יהיה שוב לתקן נוכחות ומסקנות." : `לפתוח את המפגש?${nol ? ` שימו לב, ב-${nol} קבוצות עוד לא נקבע מוביל.` : ""}`, s === "closed" ? "סגירה" : "פתיחה")) return;
@@ -575,9 +793,10 @@ ROUTES.people = async (v, a, live) => {
 };
 ROUTES.settings = async v => {
   v.innerHTML = val(h`<h1>הגדרות וגיבוי</h1><section class="card"><h2>גיבוי</h2><p>קובץ אחד עם כל הנתונים. כדאי להוריד אחרי כל מפגש ולשמור במקום בטוח, כי יש בו פרטי קשר.</p><button class="btn main" id="bu">${T.buttons.backup}</button></section>
+    <section class="card"><h2>תמלול וסיכומים</h2><p>בודקים שהמפתחות של שירות התמלול ושל שירות הסיכומים הוגדרו ופועלים. כדאי לבדוק שבוע לפני מפגש, ויום לפניו.</p><button class="btn" id="ck">בדיקת החיבורים</button><div id="cr"></div></section>
     <form class="card" id="sf"><h2>ברירת המחדל למפגש חדש</h2>${stageFields(SET.stages_default || T.stages)}<div class="row end"><button class="btn main">שמירה</button></div></form>
-    <form class="card" id="gf"><h2>מונחים מקצועיים לתמלול</h2><label>מונח בכל שורה<textarea name="g" rows="8">${(SET.glossary || []).join("\n")}</textarea></label><p class="hint">הרשימה תשמש את התמלול, כשההקלטה תתווסף.</p><div class="row end"><button class="btn main">שמירה</button></div></form>`);
-  $("#bu").onclick = e => busy(e.target, backup); const sv = (k, x, b) => busy(b, async () => { const r = await q(sb.from("settings").update({ value: x }).eq("key", k).select("key")); if (!r.length) throw { message: "not_allowed" }; SET[k] = x; toast("נשמר"); });
+    <form class="card" id="gf"><h2>מונחים מקצועיים לתמלול</h2><label>מונח בכל שורה<textarea name="g" rows="8">${(SET.glossary || []).join("\n")}</textarea></label><p class="hint">הרשימה עוזרת לתמלול לזהות מונחים. לא כותבים כאן שמות של אנשים.</p><div class="row end"><button class="btn main">שמירה</button></div></form>`);
+  $("#bu").onclick = e => busy(e.target, backup); $("#ck").onclick = e => busy(e.target, async () => { $("#cr").innerHTML = '<p class="hint">בודק...</p>'; let r; try { r = await ai({ action: "check" }); } catch (x) { $("#cr").innerHTML = ""; throw x; } const t = s => s === "ok" ? h`<span class="ok">פועל</span>` : h`<span class="err">${s === "missing" ? "עוד לא הוגדר מפתח" : s}</span>`; $("#cr").innerHTML = val(h`<p>תמלול (Soniox): ${t(r.stt)}</p><p>סיכומים (Claude): ${t(r.ai)}</p>`); }); const sv = (k, x, b) => busy(b, async () => { const r = await q(sb.from("settings").update({ value: x }).eq("key", k).select("key")); if (!r.length) throw { message: "not_allowed" }; SET[k] = x; toast("נשמר"); });
   $("#sf").onsubmit = e => { e.preventDefault(); sv("stages_default", readStages(Object.fromEntries(new FormData(e.target))), $("button", e.target)); }; $("#gf").onsubmit = e => { e.preventDefault(); sv("glossary", [...new Set(e.target.g.value.split("\n").map(s => s.trim()).filter(Boolean))], $("button", e.target)); };
 };
 

@@ -9,28 +9,32 @@ ROUTES.board = async (v, [id], live) => {
   v.innerHTML = val(h`<div class="h-row"><div><h1>לוח מפגש חי</h1><p>${meetSel(ms, m, "board")} ${stBadge("meeting", m.status)}</p></div><div class="row"><small id="upd" class="hint"></small><a class="btn main" href="#/plenary/${m.id}">מסך מליאה</a></div></div>
     <div class="card scroll"><table><thead><tr><th>קבוצה</th><th>מוביל</th><th>נוכחים</th><th>אתגר</th><th>שלב</th><th>הקלטה</th><th>מצב</th></tr></thead><tbody id="tb"></tbody></table></div>
     <section class="card" id="th"></section>`);
-  const S = stagesOf(m);
+  const S = stagesOf(m); let TH = null;
   const f = async () => { try { const r = await rpc("app_live_board", { p_meeting: m.id }); if (!live()) return;
-    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
+    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); if (TH) TH(r); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
   await f(); if (!live()) return; poll(f, T.limits.live_board_refresh_seconds * 1000);
-  themes($("#th"), m, live);
+  TH = await themes($("#th"), m, live);
 };
 async function themes(box, m, live) {
   const [L0, ss, cs] = [await q(sb.from("plenary_themes").select("*").eq("meeting_id", m.id).order("position")), await q(sb.from("sessions").select("id,group_id,status").eq("meeting_id", m.id)), null]; if (!live()) return; let L = L0;
-  const miss = ss.filter(s => s.status !== "done").map(s => ME.groups.find(g => g.id === s.group_id)?.name).filter(Boolean);
+  let miss = ss.filter(s => s.status !== "done").map(s => ME.groups.find(g => g.id === s.group_id)?.name).filter(Boolean); const kM = "themes:" + m.id; let src = [];
+  const late = () => store.get(kM, []).filter(n => !miss.includes(n));
   const draw = () => {
-    box.innerHTML = val(h`<h2>${T.buttons.themes}</h2><p class="instr">כאן כותבים ומתקנים. במסך המליאה מופיעים רק קווים שסומנו להצגה.</p>${miss.length > 0 && L.length > 0 && h`<p class="note">${T.texts.themes_missing_groups.replace("{groups}", miss.join(", "))}</p>`}
-      <ol class="edit">${L.map((x, i) => h`<li><textarea data-t="${i}" rows="2" maxlength="400" aria-label="קו משותף ${i + 1}">${x.body}</textarea><span class="mv"><label class="chk"><input type="checkbox" data-a="${i}" ${new Raw(x.status === "approved" ? "checked" : "")}> להצגה</label><button class="btn sm" data-r="${i}">מחיקה</button></span></li>`)}</ol>
+    box.innerHTML = val(h`<h2>${T.buttons.themes}</h2><p class="instr">כאן כותבים ומתקנים. במסך המליאה מופיעים רק קווים שסומנו להצגה.</p><p><button class="btn" id="tg" ${new Raw(m.status === "draft" ? "disabled" : "")}>הצעת קווים מתוך המסקנות המאושרות</button></p>${late().length > 0 && h`<p class="note">אישרו בינתיים: ${late().join(", ")}. אפשר ליצור הצעה חדשה שכוללת אותן.</p>`}${miss.length > 0 && L.length > 0 && h`<p class="note">${T.texts.themes_missing_groups.replace("{groups}", miss.join(", "))}</p>`}
+      <ol class="edit">${L.map((x, i) => h`<li><textarea data-t="${i}" rows="2" maxlength="400" aria-label="קו משותף ${i + 1}">${x.body}</textarea>${src[i] && h`<small class="hint">עלה ב: ${src[i].join(", ")}</small>`}<span class="mv"><label class="chk"><input type="checkbox" data-a="${i}" ${new Raw(x.status === "approved" ? "checked" : "")}> להצגה</label><button class="btn sm" data-r="${i}">מחיקה</button></span></li>`)}</ol>
       ${L.length < 5 && h`<form class="row" id="tf"><input name="b" maxlength="400" placeholder="קו משותף חדש" aria-label="קו משותף חדש" required><button class="btn">הוספה</button></form>`}`);
     $$("[data-t]", box).forEach(t => t.onchange = async () => { const x = L[t.dataset.t], b = t.value.trim(); if (!b) { t.value = x.body; return; } try { await q(sb.from("plenary_themes").update({ body: b }).eq("id", x.id)); x.body = b; toast("נשמר"); } catch (e) { toast(heErr(e), true); } });
     $$("[data-a]", box).forEach(c => c.onchange = async () => { const x = L[c.dataset.a], s = c.checked ? "approved" : "draft"; try { await q(sb.from("plenary_themes").update({ status: s }).eq("id", x.id)); x.status = s; } catch (e) { c.checked = !c.checked; toast(heErr(e), true); } });
-    $$("[data-r]", box).forEach(b => b.onclick = () => busy(b, async () => { const x = L[b.dataset.r]; if (!await ask("למחוק את הקו?", "מחיקה")) return; await q(sb.from("plenary_themes").delete().eq("id", x.id)); L = L.filter(y => y !== x); draw(); }));
+    $$("[data-r]", box).forEach(b => b.onclick = () => busy(b, async () => { const x = L[b.dataset.r]; if (!await ask("למחוק את הקו?", "מחיקה")) return; await q(sb.from("plenary_themes").delete().eq("id", x.id)); L = L.filter(y => y !== x); src = []; draw(); }));
+    $("#tg", box).onclick = e => busy(e.target, async () => { if (L.length && !await ask(T.texts.themes_overwrite, "יצירה מחדש")) return; const b = $("#tg", box); b.textContent = "מכין הצעה, עד דקה..."; let r; try { r = await ai({ action: "themes", meeting_id: m.id }); } catch (x) { b.textContent = "הצעת קווים מתוך המסקנות המאושרות"; throw x; }
+      if (!r.themes.length) { draw(); return toast("לא נמצאו קווים משותפים. אפשר להקליד", true); } const old = L.map(x => x.id), rows = await q(sb.from("plenary_themes").insert(r.themes.map((x, i) => ({ meeting_id: m.id, position: 100 + i, body: x.text }))).select()); if (old.length) await q(sb.from("plenary_themes").delete().in("id", old)); L = rows.sort((a, b) => a.position - b.position); src = r.themes.map(x => x.groups); store.set(kM, miss); draw(); });
     const tf = $("#tf", box); if (tf) tf.onsubmit = e => { e.preventDefault(); const b = tf.b.value.trim(); if (b) busy($("button", tf), async () => { L.push(...await q(sb.from("plenary_themes").insert({ meeting_id: m.id, position: Math.max(0, ...L.map(x => x.position)) + 1, body: b }).select())); draw(); $("#tf input", box)?.focus(); }); };
   }; draw();
+  return r => { const n = r.filter(x => x.session_status !== "done").map(x => x.group_name); if (n.join() !== miss.join() && !box.contains(document.activeElement)) { miss = n; draw(); } };
 }
 async function meetingData(m) {
   const ss = await q(sb.from("sessions").select("id,group_id,leader_id,status").eq("meeting_id", m.id)); const ids = ss.map(s => s.id), none = Promise.resolve([]);
-  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("session_id,title,takeaway,presenter_id,position").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
+  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("session_id,title,takeaway,presenter_id,position,summary").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
   const pos = id => ME.groups.findIndex(g => g.id === id);
   return { th, L: ss.sort((a, b) => pos(a.group_id) - pos(b.group_id)).map(s => ({ s, g: ME.groups.find(g => g.id === s.group_id)?.name || "", c: s.status === "done" ? cs.filter(c => c.session_id === s.id) : [], ch: ch.filter(c => c.session_id === s.id) })) };
 }
@@ -60,7 +64,7 @@ ROUTES.past = async (v, [id], live) => {
     <h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>
     ${D.th.length > 0 && h`<section class="card hero2"><h2>${T.buttons.themes}</h2><ol class="concl">${D.th.map(c => h`<li>${c.body}</li>`)}</ol></section>`}
     ${D.L.map(x => h`<section class="card"><h2>${x.g}</h2><p class="hint">${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol class="concl">${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>אין מסקנות מאושרות.</p>`}
-      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}</li>`)}</ul></details>`}</section>`)}
+      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}${sumView(c.summary)}</li>`)}</ul></details>`}</section>`)}
     ${!isStaff() && h`<p class="hint">מקבוצות אחרות מוצגות מסקנות מאושרות בלבד.</p>`}`);
 };
 ROUTES.reports = async (v, a, live) => {

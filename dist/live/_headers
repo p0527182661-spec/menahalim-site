@@ -4,5 +4,5 @@
   Referrer-Policy: no-referrer
   X-Robots-Tag: noindex, nofollow
   Permissions-Policy: microphone=(self), camera=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; connect-src 'self' https://lvxnrzlgotedehtwpbkt.supabase.co wss://lvxnrzlgotedehtwpbkt.supabase.co; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; connect-src 'self' https://lvxnrzlgotedehtwpbkt.supabase.co wss://lvxnrzlgotedehtwpbkt.supabase.co wss://stt-rt.soniox.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
   Cache-Control: no-cache

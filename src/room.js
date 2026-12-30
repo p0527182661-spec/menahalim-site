@@ -31,11 +31,11 @@ class Queue {
 }
 ROUTES.room = async (v, [sid], live) => {
   const lk = "room:" + sid, NET = { ok: "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
-  let R = null, tick, beeped = null, pick = null;
+  let R = null, tick, aiT, beeped = null, pick = null, svc = null, ending = false, running = null;
   const Q = new Queue("q:" + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
   Q.onfail = () => load().then(draw).catch(() => { });
   const warn = e => { if (Q.ops.length) { e.preventDefault(); e.returnValue = ""; } };
-  addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); removeEventListener("beforeunload", warn); keep(); };
+  addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); clearInterval(aiT); removeEventListener("rec", recPanel); removeEventListener("beforeunload", warn); keep(); };
   const keep = () => R && store.set(lk, R);
   async function load() {
     const s = await q(sb.from("sessions").select("*").eq("id", sid).maybeSingle()); if (!s) { R = null; return; }
@@ -44,7 +44,7 @@ ROUTES.room = async (v, [sid], live) => {
     if (!m || m.status !== "open" || s.leader_id !== ME.id) { R = { s, m, g }; return; }
     const by = t => q(sb.from(t).select("*").eq("session_id", sid));
     const [att, ch, notes, con, mem, past, bank] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain"))]);
-    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt };
+    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt, prop: R && R.prop };
     keep();
   }
   async function previous(s, m) {
@@ -59,6 +59,9 @@ ROUTES.room = async (v, [sid], live) => {
   if (Q.ops.length) await Q.flush();
   try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
   if (!live()) { Q.stop(); return; }
+  // האם השרת מוכן להקלטה ולסיכומים
+  if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
+  const canRec = () => R.m.recording_enabled && svc && svc.stt && recOk(), recorded = () => R.s.recording_status !== "none";
   const cur = () => R.ch.find(c => c.id === R.s.current_challenge_id);
   const upS = x => { Object.assign(R.s, x); Q.add({ k: "upd", t: "sessions", id: sid, v: x }); };
   const upC = (c, x) => { Object.assign(c, x); keep(); Q.add({ k: "upd", t: "challenges", id: c.id, v: x }); };
@@ -72,9 +75,29 @@ ROUTES.room = async (v, [sid], live) => {
     if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${R.s.leader_id !== ME.id ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
     const st = R.s.status;
     v.innerHTML = val(h`<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${stBadge("session", st)}</div></div>
-      <div id="att"></div><div id="body"></div>`);
-    attendance(st === "pending"); ({ pending, active, concluding, done })[st]();
+      <div id="rec"></div><div id="att"></div><div id="body"></div>`);
+    attendance(st === "pending"); recPanel(); clearInterval(aiT); ({ pending, active, concluding, done })[st]();
   }
+  async function record() {
+    if (Rec.on) return toast("כבר פועלת הקלטה בדיון אחר", true); const stream = await recSetup(); if (!stream) return false; begin(stream); return true;
+  }
+  function begin(stream) { const v = { recording_status: "recording" }; if (!R.s.recording_started_at) v.recording_started_at = new Date().toISOString(); upS(v); keep(); Rec.start(sid, Date.parse(R.s.recording_started_at), stream); recPanel(); }
+  let tried = false;
+  function recPanel() {
+    const box = $("#rec"); if (!box || !R.s || !R.att) return; const on = Rec.on && Rec.sid === sid; if (on && R.s.recording_status !== Rec.st) { R.s.recording_status = Rec.st || "recording"; keep(); }
+    if (R.s.status !== "active" || ending) { box.innerHTML = ""; return; }
+    if (on) { const w = { on: "התמלול החי פועל", connecting: "מתחבר לתמלול. בינתיים ההקלטה נשמרת", waiting: "אין אינטרנט. ההקלטה נשמרת במחשב, ותתומלל כשהחיבור יחזור", fallback: "התמלול החי אינו זמין. התמלול יתקבל מתוך ההקלטה, באיחור של כמה דקות", off: "" }[Rec.live], was = $("details", box);
+      box.innerHTML = val(h`<section class="card recon"><div class="row"><span class="dot ${Rec.live === "waiting" ? "w" : ""}"></span><b>${T.statuses.recording[Rec.st || "recording"]}</b><span class="hint grow" role="status">${w}</span><div class="meter sm"><i id="lv"></i></div><button class="btn sm" id="rx">עצירת ההקלטה</button></div><p class="warn">${T.texts.recording_warning}</p>${Rec.text.length > 0 && h`<details ${new Raw(was && was.open ? "open" : "")}><summary>מה נקלט עד עכשיו</summary><div class="live">${Rec.text.slice(-6).map(x => h`<p><b>${x.s}</b> ${x.b}</p>`)}</div></details>`}</section>`);
+      $("#rx").onclick = async () => { if (!await ask("לעצור את ההקלטה? הדיון ימשיך כרגיל, ומה שהוקלט עד עכשיו יישמר.", "עצירה")) return; await halt(); }; return; }
+    if (!canRec()) { box.innerHTML = recorded() && !recOk() ? val(h`<p class="note">הדפדפן הזה אינו תומך בהקלטה. מומלץ Chrome או Edge.</p>`) : ""; return; }
+    const cut = recorded() && R.s.recording_status !== "stopped";
+    box.innerHTML = val(h`<p class="note row"><span class="grow">${cut ? "ההקלטה אינה פועלת כרגע. מה שהוקלט עד עכשיו נשמר." : recorded() ? T.statuses.recording.stopped : "הדיון מתקיים בלי הקלטה."}</span><button class="btn sm ${cut ? "main" : ""}" id="rg">${recorded() ? "המשך ההקלטה" : T.buttons.start_recording}</button></p>`);
+    $("#rg").onclick = async () => { if (Rec.stopping) await Rec.stopping; if (cut) { try { begin(await Rec.mic()); } catch (e) { console.error(e); toast(T.texts.mic_help, true); } } else record(); };
+    // אחרי רענון ממשיכים לבד, אם הדפדפן כבר אישר את המיקרופון
+    if (cut && !tried && !Rec.on) { tried = true; Rec.mic().then(s => { if (live() && R.s.status === "active" && !Rec.on) begin(s); else s.getTracks().forEach(t => t.stop()); }).catch(e => console.error("resume", e)); }
+  }
+  async function halt() { tried = true; await Rec.stop(); upS({ recording_status: "stopped" }); recPanel(); }
+  addEventListener("rec", recPanel);
   function attendance(open) {
     const box = $("#att"), was = $("details", box); const o = was ? was.open : open;
     const find = id => R.att.find(a => a.profile_id === id);
@@ -93,8 +116,10 @@ ROUTES.room = async (v, [sid], live) => {
   function pending() {
     refreshPeople = () => { }; const p = R.prev;
     $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => h`<li>${c.body}</li>`)}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
-      <section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p><button class="btn gold big" id="go">מתחילים את הדיון</button></section>`);
-    $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
+      <section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">הכנת ההקלטה והתחלה</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">מתחילים את הדיון</button>`}</section>`);
+    if ($("#gr")) $("#gr").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; const stream = await recSetup(); if (!stream) return; go(); begin(stream); };
+    const go = () => { R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
+    $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; go(); };
   }
   function timer(from, minutes, key) {
     const el = $("#clock"); if (!el) return; const t0 = Date.parse(from), tot = minutes * 60;
@@ -127,12 +152,38 @@ ROUTES.room = async (v, [sid], live) => {
     $$("[data-dn]").forEach(b => b.onclick = () => { R.notes = R.notes.filter(x => x.id !== b.dataset.dn); Q.add({ k: "del", t: "notes", id: b.dataset.dn }); active2(); });
     const go = k => { note(); flushPend(); const t = { ...c.stage_times }; if (!t[k]) t[k] = new Date().toISOString(); upC(c, { stage_times: t }); upS({ current_stage: k }); draw(); scrollTo(0, 0); };
     if ($("#nx")) $("#nx").onclick = () => go(n + 1); if ($("#bk")) $("#bk").onclick = () => go(n - 1);
-    if ($("#an")) $("#an").onclick = () => { note(); flushPend(); R.pickAt = new Date().toISOString(); upS({ current_stage: null }); draw(); scrollTo(0, 0); };
+    if ($("#an")) $("#an").onclick = () => { note(); flushPend(); if (recorded() && svc && svc.ai) setTimeout(() => ai({ action: "summarize", session_id: sid, challenge_id: c.id }).catch(e => console.error("summary", e)), 30000); R.pickAt = new Date().toISOString(); upS({ current_stage: null }); draw(); scrollTo(0, 0); };
     if ($("#en")) $("#en").onclick = async () => { if (!await ask("לסיים את הדיון ולעבור לכתיבת המסקנות?", T.buttons.end_session)) return; note(); flushPend(); finish(); };
     timer(c.stage_times[n] || new Date().toISOString(), s.minutes, c.id + n);
     function active2() { flushPend(); pend = []; clearInterval(tick); keep(); active(); }
   }
-  function finish() { R.s.status = "concluding"; Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: null }, want: "concluding" }); draw(); scrollTo(0, 0); }
+  async function finish() {
+    if (ending) return; ending = true; let n = null; clearInterval(tick);
+    if (recorded()) { recPanel(); $("#body").innerHTML = '<section class="card center"><h2>סוגרים את ההקלטה</h2><p>עוד כמה שניות. אל תסגרו את הדף.</p></section>'; if (Rec.on && Rec.sid === sid) await Rec.stop(); else if (Rec.stopping) await Rec.stopping; n = await Up.total(sid); R.s.recording_status = "stopped"; if (svc && svc.ai) R.prop = { st: "wait", at: Date.now() }; }
+    ending = false; R.s.status = "concluding"; keep(); Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: n }, want: "concluding" }); if (!live()) return; draw(); scrollTo(0, 0);
+  }
+  // ===== הצעות למסקנות מתוך ההקלטה =====
+  async function aiStep() {
+    const box = $("#aip"); if (!box || !R.prop) return; const p = R.prop, L = await Up.left(sid).catch(() => ({ up: 0, all: 0 })); if (!$("#aip")) return;
+    const up = L.up > 0 && h`<p class="warn">${T.texts.upload_warning}. נשארו ${L.up} מקטעים.</p>`, left = Rec.Q && Rec.sid === sid ? Rec.Q.ops.length : 0;
+    if (p.st === "wait") {
+      box.innerHTML = val(h`<div class="help"><h3>מכינים הצעות למסקנות</h3><p>${navigator.onLine ? L.all ? "משלימים את התמלול. אפשר כבר להתחיל לכתוב." : "קוראים את התמלול. אפשר כבר להתחיל לכתוב." : "אין חיבור לאינטרנט. אפשר לכתוב את המסקנות לבד."}</p>${up}</div>`);
+      const late = Date.now() - p.at > T.limits.wait_for_transcript_minutes * 60000; if (Q.ops.length || !navigator.onLine) { if (late) { p.st = "failed"; keep(); } return; } if ((L.all || left) && !late) return;
+      p.st = "work"; p.part = L.all > 0; keep(); running = p; propose(p); return aiStep();
+    }
+    if (p.st === "work") box.innerHTML = val(h`<div class="help"><h3>מכינים הצעות למסקנות</h3><p>בדרך כלל עד דקה. אפשר כבר להתחיל לכתוב.</p>${up}</div>`);
+    if (p.st === "failed") { box.innerHTML = val(h`<div class="help"><p>${T.texts.summary_failed}</p>${p.err && h`<p class="hint">${p.err}</p>`}${up}<button class="btn sm" id="ag">ניסיון נוסף</button></div>`); $("#ag").onclick = () => { R.prop = { st: "wait", at: Date.now() }; keep(); aiStep(); }; }
+    if (p.st === "done") { const free = p.list.filter(b => !R.con.some(c => c.body.trim() === b)); box.innerHTML = val(h`${p.filled && h`<p class="note">ההצעות נכתבו אוטומטית מתוך ההקלטה. קראו אותן, תקנו ומחקו לפני האישור.</p>`}${p.part && h`<p class="note">${T.texts.partial_transcript}</p>`}${!p.filled && free.length > 0 && h`<div class="help"><h3>הצעות מתוך ההקלטה</h3><ul>${free.map(b => h`<li>${b} <button class="lnk" data-ab="${b}">הוספה כמסקנה</button></li>`)}</ul></div>`}${up}`);
+      $$("[data-ab]", box).forEach(b => b.onclick = () => addCon(b.dataset.ab)); if (!L.all) clearInterval(aiT); }
+  }
+  let addCon = () => { };
+  async function propose(p) {
+    try { for (const r of await Promise.allSettled(R.ch.map(c => ai({ action: "summarize", session_id: sid, challenge_id: c.id })))) if (r.status === "rejected") { console.error("summary", r.reason); p.err = r.reason.he || ""; }
+      const r = await ai({ action: "conclusions", session_id: sid }); p.list = r.conclusions; p.st = "done"; }
+    catch (e) { console.error("propose", e); p.st = "failed"; p.err = p.err || e.he || ""; }
+    if (R.prop !== p) return; keep(); if (!live() || R.s.status !== "concluding") return;
+    if (p.st === "done" && R.con.every(c => c.nw && !c.body.trim())) { p.filled = true; R.con = p.list.map((b, i) => ({ id: uid(), position: i + 1, body: b })); R.con.forEach(c => Q.add({ k: "ins", t: "conclusions", v: { id: c.id, session_id: sid, position: c.position, body: c.body } })); keep(); concluding(); } else aiStep();
+  }
   function choose() {
     refreshPeople = () => { }; if (!R.pickAt) R.pickAt = new Date().toISOString(); const S = stagesOf(R.m); pick = null;
     const src = [["desk", "אתגר שאחד המנהלים מביא מהמוסד שלו"], ["bank", "נקודה מוכנה, לפי תחומים"], ["topic", R.m.topic || "למפגש הזה לא הוגדר נושא"]];
@@ -155,13 +206,14 @@ ROUTES.room = async (v, [sid], live) => {
     timer(R.pickAt, S[0].minutes, "p" + R.ch.length);
   }
   function concluding(focus) {
-    refreshPeople = () => { }; if (!R.con.length) R.con = [1, 2, 3].map(p => ({ id: uid(), position: p, body: "", nw: true }));
+    refreshPeople = () => { }; clearInterval(aiT); if (!R.prop && recorded() && svc && svc.ai && !R.con.length) R.prop = { st: "wait", at: Date.now() }; if (R.prop && R.prop.st === "work" && running !== R.prop) R.prop = { st: "wait", at: Date.now() };
+    if (!R.con.length) R.con = [1, 2, 3].map(p => ({ id: uid(), position: p, body: "", nw: true }));
     const tk = R.ch.filter(c => c.takeaway);
-    $("#body").innerHTML = val(h`<section class="card"><h2>מסקנות הקבוצה</h2><p class="instr">${T.texts.conclusions_recommended}. כל מסקנה במשפט אחד, שמנהל אחר יכול לפעול לפיו. ${T.texts.free_text_hint}</p>
+    $("#body").innerHTML = val(h`<section class="card"><h2>מסקנות הקבוצה</h2><p class="instr">${T.texts.conclusions_recommended}. כל מסקנה במשפט אחד, שמנהל אחר יכול לפעול לפיו. ${T.texts.free_text_hint}</p><div id="aip"></div>
       <ol class="edit">${R.con.map((c, i) => h`<li><textarea data-c="${c.id}" rows="2" maxlength="400" aria-label="מסקנה ${i + 1}">${c.body}</textarea><span class="mv"><button class="btn sm" data-up="${i}" aria-label="העלאה" ${new Raw(i ? "" : "disabled")}>▲</button><button class="btn sm" data-dw="${i}" aria-label="הורדה" ${new Raw(i < R.con.length - 1 ? "" : "disabled")}>▼</button><button class="btn sm" data-rm="${i}">מחיקה</button></span></li>`)}</ol>
       ${R.con.length < 5 && h`<button class="btn sm" id="ad">הוספת מסקנה</button>`}
       ${tk.length > 0 && h`<div class="help"><h3>מה המציגים לקחו בדיון הזה</h3><ul>${tk.map((c, i) => h`<li>${c.takeaway} <button class="lnk" data-tk="${c.id}">הוספה כמסקנה</button></li>`)}</ul></div>`}
-      <div class="row end"><button class="btn gold big" id="ok">${T.buttons.approve}</button></div></section>`);
+      <div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn gold big" id="ok">${T.buttons.approve}</button></div></section>`);
     const sync = c => { const b = c.body.trim(); if (c.nw && b) { c.nw = false; Q.add({ k: "ins", t: "conclusions", v: { id: c.id, session_id: sid, position: c.position, body: b } }); } else if (!c.nw && b) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { body: b, position: c.position } }); else if (!c.nw) { c.nw = true; Q.add({ k: "del", t: "conclusions", id: c.id }); const n = uid(), el = $(`[data-c="${c.id}"]`); c.id = n; if (el) el.dataset.c = n; } keep(); };
     const re = f => { flushPend(); pend = []; R.con.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; if (!c.nw) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } }); keep(); concluding(f); };
     $$("textarea[data-c]").forEach((t, i) => { const c = R.con[i], d = deb(() => sync(c)); t.oninput = () => { c.body = t.value; keep(); d(); }; });
@@ -169,16 +221,20 @@ ROUTES.room = async (v, [sid], live) => {
     $$("[data-up]").forEach(b => b.onclick = () => sw(+b.dataset.up, +b.dataset.up - 1)); $$("[data-dw]").forEach(b => b.onclick = () => sw(+b.dataset.dw, +b.dataset.dw + 1));
     $$("[data-rm]").forEach(b => b.onclick = async () => { const c = R.con[+b.dataset.rm]; if (c.body.trim() && !await ask("למחוק את המסקנה?", "מחיקה")) return; flushPend(); R.con = R.con.filter(x => x !== c); if (!c.nw) Q.add({ k: "del", t: "conclusions", id: c.id }); re(); });
     if ($("#ad")) $("#ad").onclick = () => { flushPend(); R.con.push({ id: uid(), position: R.con.length + 1, body: "", nw: true }); re(R.con.length - 1); };
-    $$("[data-tk]").forEach(b => b.onclick = () => { flushPend(); const x = R.ch.find(c => c.id === b.dataset.tk); let e = R.con.find(c => !c.body.trim()); if (!e) { if (R.con.length >= 5) return toast("אפשר עד 5 מסקנות", true); e = { id: uid(), position: R.con.length + 1, nw: true }; R.con.push(e); } e.body = x.takeaway.slice(0, 400); sync(e); re(); });
+    $$("[data-tk]").forEach(b => b.onclick = () => { flushPend(); const x = R.ch.find(c => c.id === b.dataset.tk); addCon(x.takeaway); });
+    addCon = b => { flushPend(); let e = R.con.find(c => !c.body.trim()); if (!e) { if (R.con.length >= 5) return toast("אפשר עד 5 מסקנות", true); e = { id: uid(), position: R.con.length + 1, nw: true }; R.con.push(e); } e.body = b.slice(0, 400); sync(e); re(); };
+    if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid)); if (R.prop) { aiStep(); aiT = setInterval(aiStep, 3000); }
     if (focus != null) { const t = $$("textarea[data-c]")[focus]; if (t) t.focus(); }
     $("#ok").onclick = async () => { flushPend(); const full = R.con.filter(c => c.body.trim()); if (!full.length) return toast("כתבו לפחות מסקנה אחת", true);
       if (!await ask(full.length < 3 ? `נכתבו ${full.length === 1 ? "מסקנה אחת" : "2 מסקנות"}. ${T.texts.conclusions_recommended}. לשלוח בכל זאת?` : "לאשר ולשלוח את המסקנות למליאה?", "אישור ושליחה")) return;
-      R.con = full; full.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } c.status = "approved"; }); R.s.status = "done"; Q.add({ k: "rpc", n: "app_approve_conclusions", a: { p_session: sid }, want: "done" }); draw(); scrollTo(0, 0); };
+      R.con = full; full.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } c.status = "approved"; }); R.s.status = "done"; Q.add({ k: "rpc", n: "app_approve_conclusions", a: { p_session: sid }, want: "done" }); if (recorded()) setTimeout(() => ai({ action: "cleanup" }).catch(() => { }), 8000); draw(); scrollTo(0, 0); };
   }
   function done() {
     refreshPeople = () => { };
-    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => h`<li>${c.body}</li>`)}</ol><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end"><button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => h`<li>${c.body}</li>`)}</ol><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid));
     $("#ro").onclick = async () => { if (!await ask("לפתוח את המסקנות לתיקון? הן יוסרו מהמליאה עד לאישור חוזר.", T.buttons.reopen)) return; R.s.status = "concluding"; R.con.forEach(c => c.status = "draft"); Q.add({ k: "rpc", n: "app_reopen_conclusions", a: { p_session: sid }, want: "concluding" }); draw(); };
   }
   draw(); Q.flush();
+  const lv = setInterval(() => { const i = $("#lv"); if (i) i.style.width = Rec.level * 100 + "%"; }, 150), lo = leave; leave = () => { clearInterval(lv); lo(); };
 };

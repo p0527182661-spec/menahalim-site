@@ -84,7 +84,7 @@ yes('reopen',f"select 1 from app_reopen_conclusions('{S1}')",'h1'); no('audio ag
 yes('edit draft',W("update conclusions set body='z' where position=1"),'h1',1)
 q(f"update sessions set ended_at=now()-interval '8 days' where id='{S1}'"); yes('7 days',"select reason from app_audio_deletion_due()",None,'seven_days','service_role')
 yes('reapprove',f"select 1 from app_approve_conclusions('{S1}')",'h1')
-yes('board',f"select count(*) from app_live_board('{M}')",'insp',2); no('board head',f"select count(*) from app_live_board('{M}')",'h1')
+yes('board',f"select count(*) from app_live_board('{M}')",'insp',8); no('board head',f"select count(*) from app_live_board('{M}')",'h1')
 yes('presenters',f"select times from app_past_presenters('{S1}')",'h1',1)
 no('head theme',W(f"insert into plenary_themes(meeting_id,position,body) values('{M}',1,'א')"),'h1'); yes('theme',W(f"insert into plenary_themes(meeting_id,position,body) values('{M}',1,'א')"),'insp',1); no('draft theme hidden',"select count(*) from plenary_themes",'h1'); q("update plenary_themes set status='approved'"); yes('theme shown',"select count(*) from plenary_themes",'m2',1)
 no('head appoints',f"select 1 from app_appoint_leader('{S2}','{U['sub']}')",'h2'); yes('appoint',f"select 1 from app_appoint_leader('{S2}','{U['sub']}')",'admin'); yes('sub runs',f"select 1 from app_start_session('{S2}')",'sub'); no('replaced head runs',att(S2,U['m2']),'h2'); yes('sub attendance',att(S2,U['m2']),'sub',1); yes('head still views',"select count(*) from attendance",'h2',1)

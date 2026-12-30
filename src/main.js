@@ -50,7 +50,7 @@ function setupPage(tok) {
     busy($("button", e.target), async () => { const r = await fn({ action: "setup", token: tok, ...f }); history.replaceState(null, "", location.pathname);
       codeBox([{ name: f.first_name + " " + f.last_name, phone: f.phone, code: r.code }], () => boot()); }); };
 }
-async function fn(body) { const { data, error } = await sb.functions.invoke("admin-users", { body }); if (error) { let m; try { m = (await error.context.json()).error; } catch { } throw m ? { code: "FN", message: m, he: m } : error; } return data; }
+async function fn(body, name = "admin-users") { const { data, error } = await sb.functions.invoke(name, { body }); if (error) { let m; try { m = (await error.context.json()).error; } catch { } throw m ? { code: "FN", message: m, he: m } : error; } return data; }
 const _he = heErr; heErr = e => e && e.he ? e.he : _he(e);
 function codeBox(list, after) {
   const line = x => `שלום ${x.name}, זו הכניסה שלך לאתר "${T.site.name}": ${location.origin}\nטלפון: ${x.phone}\nקוד אישי: ${x.code}`;
@@ -66,7 +66,7 @@ function shell() {
     <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span><button class="btn sm ghost" id="sug">${T.buttons.suggest}</button><button class="btn sm ghost" id="out">יציאה</button></div></div>
     <nav class="wrap" aria-label="תפריט ראשי">${NAV().map(([k, t]) => h`<a href="#/${k}" data-nav="${k}">${t}</a>`)}</nav></header>
     <main class="wrap" id="v" tabindex="-1"></main>`);
-  $("#out").onclick = async () => { if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
+  $("#out").onclick = async () => { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה בחדר הקבוצה לפני היציאה", true); if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
   $("#sug").onclick = suggest; net();
 }
 const net = () => { const n = $("#net"); if (n) { n.textContent = navigator.onLine ? "" : "אין חיבור"; } };
@@ -108,7 +108,8 @@ ROUTES.guide = async v => { v.innerHTML = val(h`<article class="card sheet"><h1>
   <li><b>אתגר:</b> ${T.stages.map(s => `${s.name} (${s.minutes} דקות)`).join(", ")}. השעון מזכיר, אבל עוברים שלב רק כשלוחצים "לשלב הבא".</li>
   <li><b>בחקר</b> שואלים בלבד. <b>בסבב</b> כל אחד נותן תובנה או עצה אחת.</li>
   <li><b>בסיכום</b> רושמים מה המציג לוקח, ובוחרים "אתגר נוסף" או "סיום הדיון".</li>
-  <li><b>מסקנות:</b> כותבים 3 עד 5 מסקנות, ולוחצים "אישור ושליחה למליאה". בלי האישור הן אינן מוצגות.</li>
+  <li><b>הקלטה, אם הופעלה למפגש:</b> מקריאים את ההודעה, מסמנים שהודעתם, עושים בדיקת קול ומתחילים. לא סוגרים את המחשב ואת הדפדפן. אפשר לעצור בכל רגע, ואפשר לקיים את הדיון גם בלי הקלטה.</li>
+  <li><b>מסקנות:</b> אחרי דיון מוקלט מופיעות הצעות. קוראים, מתקנים ומוחקים. אפשר גם לכתוב לבד. מומלץ 3 עד 5 מסקנות, ובסוף לוחצים "אישור ושליחה למליאה". בלי האישור הן אינן מוצגות.</li>
   <li><b>אין אינטרנט?</b> ממשיכים כרגיל. הכול נשמר במחשב ונשלח כשהחיבור חוזר. לא סוגרים את הדף עד שמופיע "נשמר".</li>
   <li><b>פרטיות:</b> בלי שמות של תלמידים, אנשי צוות או הורים, ובלי פרטים מזהים.</li></ol></article><p class="center noprint"><button class="btn main" data-print>הדפסה</button></p>`); };
 document.addEventListener("click", e => { if (e.target.closest("[data-print]")) print(); if (e.target.closest("[data-reload]")) location.reload(); });

@@ -97,3 +97,4 @@ main.enter>.card,main.enter>.homeg,main.enter>.tiles,main.enter>.two{animation:u
 @media(max-width:720px){.two{grid-template-columns:1fr}.cd{gap:.4rem}.cu{min-width:0;flex:1;padding:.9rem .2rem .5rem}.cu b{font-size:2rem}.barr{grid-template-columns:1fr 3em}.barr span{grid-column:1/-1}}
 @media print{.my{font-size:12pt}.cdn{background:none;color:#000}main.wrap>*{animation:none!important}}
 @media(prefers-reduced-motion:reduce){main.wrap>*,.tk,.barr .meter i{animation:none!important}.tiles a:hover,.big1:hover{transform:none}}
+#side{scrollbar-width:thin;scrollbar-color:#d9d6cc transparent}

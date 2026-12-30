@@ -8,7 +8,7 @@ async function loadGame(slug) {
 ROUTES.games = async (v, [slug, view], live) => {
   if (!slug) {
     const L = await q(sb.from("games").select("slug,name").eq("active", true).order("name")); if (!live()) return;
-    v.innerHTML = val(h`<h1>משחקים</h1>${L.length ? h`<div class="tiles">${L.map(g => h`<a class="card" href="#/games/${g.slug}"><h3>${g.name}</h3><p>הפעלה על מסך אחד, קלפים להדפסה ודף למנחה</p></a>`)}</div>` : h`<p class="empty">עוד אין משחקים.</p>`}`); return;
+    v.innerHTML = val(h`<h1>משחקים</h1>${L.length ? h`<div class="glist">${L.map(g => h`<section class="card gcard"><h2><a href="#/games/${g.slug}">${g.name}</a></h2><p>הפעלה על מסך אחד, קלפים להדפסה ודף למנחה</p><div class="row"><a class="btn gold big" href="#/games/${g.slug}/play">לחץ להפעלה</a><a class="btn" href="#/games/${g.slug}/print">קלפים להדפסה</a><a class="btn" href="#/games/${g.slug}/guide">דף למנחה</a></div></section>`)}</div>` : h`<p class="empty">עוד אין משחקים.</p>`}`); return;
   }
   const G = await loadGame(slug); if (!live()) return;
   if (!G || !G.L.length) { v.innerHTML = '<p class="empty">המשחק לא נמצא. <a href="#/games">לכל המשחקים</a></p>'; return; }

@@ -147,3 +147,4 @@ main.enter>.card,main.enter>.homeg,main.enter>.tiles,main.enter>.two{animation:u
 .tl .card{padding:.95rem .9rem;gap:.75rem}.tl .ic{width:32px;height:32px}.tl b{font-size:1.18rem}.tl small{font-size:.95rem}
 @media(max-width:900px){.homeg:has(.cdn),.grow2{grid-template-columns:1fr}}@media(max-width:720px){.tl .card{padding:.8rem .6rem}.tl b{font-size:1.05rem}}@media(max-width:420px){.homeg .cd{--c:124px}.homeg .cdn{gap:.8rem;padding-inline:.9rem}.homeg .cdn h2{font-size:1.2rem}.homeg .cdn .when{font-size:1rem}}
 .tl .card{padding:1rem .65rem;gap:.6rem}.tl .ic{width:30px;height:30px}.tl b{font-size:1.12rem}.tl small{font-size:.93rem}
+@media(min-width:901px){.grow2{grid-template-columns:minmax(0,1fr) 232px}.grow2 .news{padding-inline:1rem}.p-home .grt{gap:.7rem}}

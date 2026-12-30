@@ -263,9 +263,9 @@ const Up = {
     }
     const k = "upl:" + c.sid; store.set(k, [...new Set([...store.get(k, []), c.id])]); c.up = true; c.tries = 0; await DB.tx(s => { s.put(c); });
   },
-  async left(sid) { const L = (await DB.chunks()).filter(c => c.sid === sid); return { up: L.filter(c => !c.up).length, all: L.length, err: L.map(c => c.err).filter(Boolean)[0] }; },
+  async left(sid) { const L = (await DB.chunks()).filter(c => c.sid === sid), n = new Set((await DB.parts()).filter(p => p.sid === sid).map(p => p.id)).size; return { up: L.filter(c => !c.up).length + n, all: L.length + n, err: L.map(c => c.err).filter(Boolean)[0] }; },
   // כמה מקטעים הוקלטו בסך הכול: מה שעלה, ומה שעוד במחשב
-  async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); (await DB.chunks()).filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
+  async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); [...await DB.chunks(), ...await DB.parts()].filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
 };
 setInterval(() => Up.kick(), 4000);
 
@@ -308,7 +308,7 @@ const Rec = {
   async dial() {
     if (!this.on || this.L) return; if (!navigator.onLine) { this.setLive("waiting"); return this.again(3000); }
     this.setLive("connecting"); const L = this.L = { ok: false, t0: null, safe: 0, buf: null, at: Date.now() };
-    try { const k = await ai({ action: "stt-key", session_id: this.sid }); if (this.L !== L || !this.on) return; L.ws = new WebSocket(CFG.stt || "wss://stt-rt.soniox.com/transcribe-websocket", ["soniox-api-key", k.key]);
+    try { const k = await ai({ action: "stt-key", session_id: this.sid }); if (this.L !== L || !this.on) return; L.ws = new WebSocket(k.url, ["soniox-api-key", k.key]);
       L.ws.onopen = () => { if (this.L !== L || !this.on) return L.ws.close(); L.ws.send(JSON.stringify(k.config)); L.t0 = L.safe = this.rel(); L.mr = this.recorder(250, b => { if (L.ws.readyState === 1) L.ws.send(b); }, () => { if (L.ending && L.ws.readyState === 1) L.ws.send(""); }); };
       L.ws.onmessage = e => { try { this.got(L, JSON.parse(e.data)); } catch (x) { console.error("stt", x); this.drop(L); } }; L.ws.onclose = L.ws.onerror = () => this.drop(L);
       L.to = setTimeout(() => { if (!L.ok) this.drop(L); }, 15000);
@@ -368,9 +368,9 @@ function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !
 addEventListener("rec", recBar); addEventListener("hashchange", recBar);
 addEventListener("beforeunload", e => { if (Rec.on) { e.preventDefault(); e.returnValue = ""; } });
 const mmss = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
-async function showTranscript(sid) {
+async function showTranscript(sid, name) {
   const L = []; for (let p = 0; ; p += 1000) { const d = await q(sb.from("transcript_segments").select("start_ms,speaker,body").eq("session_id", sid).order("start_ms").order("id").range(p, p + 999)); L.push(...d); if (d.length < 1000) break; }
-  modal(h`<h2>תמלול הדיון</h2><p class="hint">התמלול אוטומטי, ויש בו שגיאות. מספרי הדוברים עלולים להתחלף באמצע.</p>${L.length ? h`<div class="scroll tall">${L.map(x => h`<p><small dir="ltr">${mmss(x.start_ms)}</small> <b>${x.speaker}</b> ${x.body}</p>`)}</div>` : h`<p class="empty">עוד אין תמלול.</p>`}<div class="row end"><button class="btn main" data-x>סגירה</button></div>`, { wide: true });
+  modal(h`<h2>תמלול הדיון${name && ": " + name}</h2><p class="hint">התמלול אוטומטי, ויש בו שגיאות. מספרי הדוברים עלולים להתחלף באמצע.</p>${L.length ? h`<div class="scroll tall">${L.map(x => h`<p><small dir="ltr">${mmss(x.start_ms)}</small> <b>${x.speaker}</b> ${x.body}</p>`)}</div>` : h`<p class="empty">עוד אין תמלול.</p>`}<div class="row end"><button class="btn main" data-x>סגירה</button></div>`, { wide: true });
 }
 const sumView = s => s && s.enough ? h`<div class="sum"><small>סיכום אוטומטי, לא נבדק</small><p>${s.challenge}</p>${s.inquiry.length > 0 && h`<b>מהחקר</b><ul>${s.inquiry.map(x => h`<li>${x}</li>`)}</ul>`}${s.insights.length > 0 && h`<b>תובנות ועצות</b><ul>${s.insights.map(x => h`<li>${x}</li>`)}</ul>`}</div>` : "";
 
@@ -522,7 +522,7 @@ ROUTES.room = async (v, [sid], live) => {
       const f = () => { box.innerHTML = val(h`<ul class="spoke">${present().filter(a => a.profile_id && a.profile_id !== c.presenter_id).map(a => h`<li><button data-sp="${a.profile_id}" aria-pressed="${(c.spoken_ids || []).includes(a.profile_id)}">${nm(a.profile_id)}</button></li>`)}</ul><p class="hint">לוחצים על שם אחרי שדיבר.</p>`);
         $$("[data-sp]", box).forEach(b => b.onclick = () => { const id = b.dataset.sp, L = c.spoken_ids || []; upC(c, { spoken_ids: L.includes(id) ? L.filter(x => x !== id) : [...L, id] }); f(); $(`[data-sp="${id}"]`, box).focus(); }); }; f(); refreshPeople = f;
     }
-    if (n === 5) { box.innerHTML = val(h`<label>${T.texts.takeaway_label}<textarea id="tk" rows="3" maxlength="1500" placeholder="${T.texts.free_text_hint}">${c.takeaway}</textarea></label>`); let x = c.takeaway; const d = deb(() => upC(c, { takeaway: x.trim() })); $("#tk").oninput = e => { x = e.target.value; d(); }; }
+    if (n === 5) { box.innerHTML = val(h`<label>${T.texts.takeaway_label}<textarea id="tk" rows="3" maxlength="1500" placeholder="${T.texts.free_text_hint}">${c.takeaway}</textarea></label>`); let x = c.takeaway; const d = deb(() => upC(c, { takeaway: x.trim() })); $("#tk").oninput = e => { x = e.target.value; d(); }; if (recorded() && svc && svc.ai) draft(c, t => { const k = $("#tk"); if (!k) return; k.value = x = t; d(); }); }
     const note = () => { const t = $("#nt"); const b = t && t.value.trim(); if (!b) return false; const x = { id: uid(), session_id: sid, challenge_id: c.id, stage: n, body: b, created_at: new Date().toISOString() }; R.notes.push(x); Q.add({ k: "ins", t: "notes", v: { ...x } }); return true; };
     $("#na").onclick = () => { if (note()) active2(); };
     $$("[data-dn]").forEach(b => b.onclick = () => { R.notes = R.notes.filter(x => x.id !== b.dataset.dn); Q.add({ k: "del", t: "notes", id: b.dataset.dn }); active2(); });
@@ -537,6 +537,13 @@ ROUTES.room = async (v, [sid], live) => {
     if (ending) return; ending = true; let n = null; clearInterval(tick);
     if (recorded()) { recPanel(); $("#body").innerHTML = '<section class="card center"><h2>סוגרים את ההקלטה</h2><p>עוד כמה שניות. אל תסגרו את הדף.</p></section>'; if (Rec.on && Rec.sid === sid) await Rec.stop(); else if (Rec.stopping) await Rec.stopping; n = await Up.total(sid); R.s.recording_status = "stopped"; if (svc && svc.ai) R.prop = { st: "wait", at: Date.now() }; }
     ending = false; R.s.status = "concluding"; keep(); Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: n }, want: "concluding" }); if (!live()) return; draw(); scrollTo(0, 0);
+  }
+  // טיוטת סיכום של האתגר, בזמן שלב הסיכום. לא מעכבת את הדיון
+  function draft(c, use) {
+    const box = document.createElement("div"); $("#sb").append(box); const mine = () => box.isConnected && live();
+    const show = s => { box.innerHTML = val(h`${s && s.enough ? h`${sumView(s)}${s.takeaway && h`<p class="hint">מתוך ההקלטה, מה המציג לוקח: ${s.takeaway} <button class="lnk" id="dt">העתקה לשדה</button></p>`}` : h`<p class="hint">${s ? "עוד לא נקלט די תוכן לסיכום אוטומטי." : "הסיכום האוטומטי לא התקבל. אפשר להמשיך בלעדיו."}</p>`}<button class="btn sm" id="dr">רענון הסיכום</button>`); if ($("#dt")) $("#dt").onclick = () => use(s.takeaway); $("#dr").onclick = run; };
+    const run = async () => { box.innerHTML = '<p class="hint">מכינים טיוטת סיכום מתוך ההקלטה...</p>'; await sleep(4000); if (!mine()) return; let s = null; try { s = (await ai({ action: "summarize", session_id: sid, challenge_id: c.id })).summary; } catch (e) { console.error("summary", e); } if (mine()) show(s); };
+    run();
   }
   // ===== הצעות למסקנות מתוך ההקלטה =====
   async function aiStep() {
@@ -628,7 +635,7 @@ ROUTES.board = async (v, [id], live) => {
     <section class="card" id="th"></section>`);
   const S = stagesOf(m); let TH = null;
   const f = async () => { try { const r = await rpc("app_live_board", { p_meeting: m.id }); if (!live()) return;
-    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); if (TH) TH(r); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
+    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}${x.recording_status !== "none" && h` <button class="lnk" data-tr="${x.session_id}" data-tn="${x.group_name}">תמלול</button>`}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); if (TH) TH(r); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
   await f(); if (!live()) return; poll(f, T.limits.live_board_refresh_seconds * 1000);
   TH = await themes($("#th"), m, live);
 };
@@ -650,8 +657,8 @@ async function themes(box, m, live) {
   return r => { const n = r.filter(x => x.session_status !== "done").map(x => x.group_name); if (n.join() !== miss.join() && !box.contains(document.activeElement)) { miss = n; draw(); } };
 }
 async function meetingData(m) {
-  const ss = await q(sb.from("sessions").select("id,group_id,leader_id,status").eq("meeting_id", m.id)); const ids = ss.map(s => s.id), none = Promise.resolve([]);
-  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("session_id,title,takeaway,presenter_id,position,summary").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
+  const ss = await q(sb.from("sessions").select("id,group_id,leader_id,status,recording_status").eq("meeting_id", m.id)); const ids = ss.map(s => s.id), none = Promise.resolve([]);
+  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("id,session_id,title,takeaway,presenter_id,position,summary,source").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
   const pos = id => ME.groups.findIndex(g => g.id === id);
   return { th, L: ss.sort((a, b) => pos(a.group_id) - pos(b.group_id)).map(s => ({ s, g: ME.groups.find(g => g.id === s.group_id)?.name || "", c: s.status === "done" ? cs.filter(c => c.session_id === s.id) : [], ch: ch.filter(c => c.session_id === s.id) })) };
 }
@@ -674,14 +681,22 @@ ROUTES.plenary = async (v, [id], live) => {
 };
 const summary = (m, D) => h`<article class="sheet printonly"><h1>סיכום מפגש: ${m.title}</h1><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>${D.th.length > 0 && h`<h2>${T.buttons.themes}</h2><ol>${D.th.map(c => h`<li>${c.body}</li>`)}</ol>`}${D.L.map(x => h`<section><h2>${x.g}</h2><p>${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol>${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>לא אושרו מסקנות.</p>`}</section>`)}</article>`;
 
+// את התמלול רואים המפקח, מנהל המערכת וחברי הקבוצה. ההרשאה עצמה נקבעת במסד
+const mayRead = s => isStaff() || s.leader_id === ME.id || ME.members.some(m => m.profile_id === ME.id && m.group_id === s.group_id);
+document.addEventListener("click", e => { const t = e.target.closest("[data-tr]"), b = e.target.closest("[data-tb]"); if (t) busy(t, () => showTranscript(t.dataset.tr, t.dataset.tn)); if (b) bankAdd(b.dataset.tb); });
+// אתגר שנדון במפגש נכנס למאגר, בניסוח כללי
+function bankAdd(text) {
+  const m = modal(h`<h2>${isStaff() ? "הוספה למרחב הבחירה" : "הצעה למרחב הבחירה"}</h2><form><label>תחום<select name="domain">${Object.keys(T.bank).map(d => h`<option>${d}</option>`)}</select></label><label>הנקודה לשיח<textarea name="body" rows="3" required maxlength="300">${text}</textarea></label><p class="note">נסחו באופן כללי, שמתאים לכל מוסד. ${T.texts.free_text_hint}${!isStaff() && " הנקודה תופיע אחרי אישור."}</p><div class="row end"><button type="button" class="btn" data-x>ביטול</button><button class="btn main">שמירה</button></div></form>`);
+  $("form", m.el).onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); if (!f.body.trim()) return; busy($(".main", m.el), async () => { await q(sb.from("bank_items").insert({ domain: f.domain, body: f.body.trim(), proposed_by: ME.id, status: isStaff() ? "active" : "pending" })); m.close(); toast(isStaff() ? "נוסף למרחב הבחירה" : "ההצעה נשלחה לאישור"); }); };
+}
 ROUTES.past = async (v, [id], live) => {
   const { ms, m } = await pickMeeting(id); if (!live()) return; if (!m) { v.innerHTML = '<h1>מפגשים קודמים</h1><p class="empty">עוד לא היו מפגשים.</p>'; return; }
   const D = await meetingData(m); if (!live()) return;
   v.innerHTML = val(h`<div class="h-row noprint"><h1>מפגשים קודמים</h1><button class="btn" data-print>הדפסה</button></div><p class="noprint">${meetSel(ms, m, "past")} ${stBadge("meeting", m.status)}</p>
     <h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>
     ${D.th.length > 0 && h`<section class="card hero2"><h2>${T.buttons.themes}</h2><ol class="concl">${D.th.map(c => h`<li>${c.body}</li>`)}</ol></section>`}
-    ${D.L.map(x => h`<section class="card"><h2>${x.g}</h2><p class="hint">${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol class="concl">${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>אין מסקנות מאושרות.</p>`}
-      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}${sumView(c.summary)}</li>`)}</ul></details>`}</section>`)}
+    ${D.L.map(x => h`<section class="card"><div class="h-row"><h2>${x.g}</h2>${x.s.recording_status !== "none" && mayRead(x.s) && h`<button class="btn sm noprint" data-tr="${x.s.id}" data-tn="${x.g}">הצגת התמלול</button>`}</div><p class="hint">${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol class="concl">${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>אין מסקנות מאושרות.</p>`}
+      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}${sumView(c.summary)}${c.source !== "bank" && c.title && (isStaff() || ME.head) && h`<br><button class="lnk noprint" data-tb="${c.title}">${isStaff() ? "הוספה למרחב הבחירה" : "הצעה למרחב הבחירה"}</button>`}</li>`)}</ul></details>`}</section>`)}
     ${!isStaff() && h`<p class="hint">מקבוצות אחרות מוצגות מסקנות מאושרות בלבד.</p>`}`);
 };
 ROUTES.reports = async (v, a, live) => {
@@ -796,7 +811,7 @@ ROUTES.settings = async v => {
     <section class="card"><h2>תמלול וסיכומים</h2><p>בודקים שהמפתחות של שירות התמלול ושל שירות הסיכומים הוגדרו ופועלים. כדאי לבדוק שבוע לפני מפגש, ויום לפניו.</p><button class="btn" id="ck">בדיקת החיבורים</button><div id="cr"></div></section>
     <form class="card" id="sf"><h2>ברירת המחדל למפגש חדש</h2>${stageFields(SET.stages_default || T.stages)}<div class="row end"><button class="btn main">שמירה</button></div></form>
     <form class="card" id="gf"><h2>מונחים מקצועיים לתמלול</h2><label>מונח בכל שורה<textarea name="g" rows="8">${(SET.glossary || []).join("\n")}</textarea></label><p class="hint">הרשימה עוזרת לתמלול לזהות מונחים. לא כותבים כאן שמות של אנשים.</p><div class="row end"><button class="btn main">שמירה</button></div></form>`);
-  $("#bu").onclick = e => busy(e.target, backup); $("#ck").onclick = e => busy(e.target, async () => { $("#cr").innerHTML = '<p class="hint">בודק...</p>'; let r; try { r = await ai({ action: "check" }); } catch (x) { $("#cr").innerHTML = ""; throw x; } const t = s => s === "ok" ? h`<span class="ok">פועל</span>` : h`<span class="err">${s === "missing" ? "עוד לא הוגדר מפתח" : s}</span>`; $("#cr").innerHTML = val(h`<p>תמלול (Soniox): ${t(r.stt)}</p><p>סיכומים (Claude): ${t(r.ai)}</p>`); }); const sv = (k, x, b) => busy(b, async () => { const r = await q(sb.from("settings").update({ value: x }).eq("key", k).select("key")); if (!r.length) throw { message: "not_allowed" }; SET[k] = x; toast("נשמר"); });
+  $("#bu").onclick = e => busy(e.target, backup); $("#ck").onclick = e => busy(e.target, async () => { $("#cr").innerHTML = '<p class="hint">בודק...</p>'; let r; try { r = await ai({ action: "check" }); } catch (x) { $("#cr").innerHTML = ""; throw x; } const t = s => s === "ok" ? h`<span class="ok">פועל</span>` : h`<span class="err">${s === "missing" ? "עוד לא הוגדר מפתח" : s}</span>`; $("#cr").innerHTML = val(h`<p>תמלול (Soniox): ${t(r.stt)}${r.region && ` · הקול מעובד ב${r.region}`}</p><p>סיכומים (Claude): ${t(r.ai)}</p>`); }); const sv = (k, x, b) => busy(b, async () => { const r = await q(sb.from("settings").update({ value: x }).eq("key", k).select("key")); if (!r.length) throw { message: "not_allowed" }; SET[k] = x; toast("נשמר"); });
   $("#sf").onsubmit = e => { e.preventDefault(); sv("stages_default", readStages(Object.fromEntries(new FormData(e.target))), $("button", e.target)); }; $("#gf").onsubmit = e => { e.preventDefault(); sv("glossary", [...new Set(e.target.g.value.split("\n").map(s => s.trim()).filter(Boolean))], $("button", e.target)); };
 };
 

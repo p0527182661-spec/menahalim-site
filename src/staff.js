@@ -11,7 +11,7 @@ ROUTES.board = async (v, [id], live) => {
     <section class="card" id="th"></section>`);
   const S = stagesOf(m); let TH = null;
   const f = async () => { try { const r = await rpc("app_live_board", { p_meeting: m.id }); if (!live()) return;
-    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); if (TH) TH(r); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
+    $("#tb").innerHTML = val(r.map(x => h`<tr><td><b>${x.group_name}</b></td><td>${x.leader_name || "עוד לא נקבע"}</td><td>${x.present_count}</td><td>${x.challenge_no && `${x.challenge_no}. ${x.challenge_title || "בלי כותרת"}`}</td><td>${x.session_status === "active" ? x.stage ? S[x.stage - 1].name : S[0].name : ""}</td><td>${T.statuses.recording[x.recording_status]}${x.recording_status !== "none" && h` <button class="lnk" data-tr="${x.session_id}" data-tn="${x.group_name}">תמלול</button>`}</td><td>${stBadge("session", x.session_status)}</td></tr>`)); $("#upd").textContent = "עודכן ב-" + new Date().toLocaleTimeString("he-IL"); if (TH) TH(r); } catch (e) { if ($("#upd")) $("#upd").textContent = heErr(e); } };
   await f(); if (!live()) return; poll(f, T.limits.live_board_refresh_seconds * 1000);
   TH = await themes($("#th"), m, live);
 };
@@ -33,8 +33,8 @@ async function themes(box, m, live) {
   return r => { const n = r.filter(x => x.session_status !== "done").map(x => x.group_name); if (n.join() !== miss.join() && !box.contains(document.activeElement)) { miss = n; draw(); } };
 }
 async function meetingData(m) {
-  const ss = await q(sb.from("sessions").select("id,group_id,leader_id,status").eq("meeting_id", m.id)); const ids = ss.map(s => s.id), none = Promise.resolve([]);
-  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("session_id,title,takeaway,presenter_id,position,summary").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
+  const ss = await q(sb.from("sessions").select("id,group_id,leader_id,status,recording_status").eq("meeting_id", m.id)); const ids = ss.map(s => s.id), none = Promise.resolve([]);
+  const [cs, ch, th] = await Promise.all([ids.length ? q(sb.from("conclusions").select("session_id,body,position,status").in("session_id", ids).eq("status", "approved").order("position")) : none, ids.length ? q(sb.from("challenges").select("id,session_id,title,takeaway,presenter_id,position,summary,source").in("session_id", ids).order("position")) : none, q(sb.from("plenary_themes").select("body,position").eq("meeting_id", m.id).eq("status", "approved").order("position"))]);
   const pos = id => ME.groups.findIndex(g => g.id === id);
   return { th, L: ss.sort((a, b) => pos(a.group_id) - pos(b.group_id)).map(s => ({ s, g: ME.groups.find(g => g.id === s.group_id)?.name || "", c: s.status === "done" ? cs.filter(c => c.session_id === s.id) : [], ch: ch.filter(c => c.session_id === s.id) })) };
 }
@@ -57,14 +57,22 @@ ROUTES.plenary = async (v, [id], live) => {
 };
 const summary = (m, D) => h`<article class="sheet printonly"><h1>סיכום מפגש: ${m.title}</h1><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>${D.th.length > 0 && h`<h2>${T.buttons.themes}</h2><ol>${D.th.map(c => h`<li>${c.body}</li>`)}</ol>`}${D.L.map(x => h`<section><h2>${x.g}</h2><p>${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol>${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>לא אושרו מסקנות.</p>`}</section>`)}</article>`;
 
+// את התמלול רואים המפקח, מנהל המערכת וחברי הקבוצה. ההרשאה עצמה נקבעת במסד
+const mayRead = s => isStaff() || s.leader_id === ME.id || ME.members.some(m => m.profile_id === ME.id && m.group_id === s.group_id);
+document.addEventListener("click", e => { const t = e.target.closest("[data-tr]"), b = e.target.closest("[data-tb]"); if (t) busy(t, () => showTranscript(t.dataset.tr, t.dataset.tn)); if (b) bankAdd(b.dataset.tb); });
+// אתגר שנדון במפגש נכנס למאגר, בניסוח כללי
+function bankAdd(text) {
+  const m = modal(h`<h2>${isStaff() ? "הוספה למרחב הבחירה" : "הצעה למרחב הבחירה"}</h2><form><label>תחום<select name="domain">${Object.keys(T.bank).map(d => h`<option>${d}</option>`)}</select></label><label>הנקודה לשיח<textarea name="body" rows="3" required maxlength="300">${text}</textarea></label><p class="note">נסחו באופן כללי, שמתאים לכל מוסד. ${T.texts.free_text_hint}${!isStaff() && " הנקודה תופיע אחרי אישור."}</p><div class="row end"><button type="button" class="btn" data-x>ביטול</button><button class="btn main">שמירה</button></div></form>`);
+  $("form", m.el).onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); if (!f.body.trim()) return; busy($(".main", m.el), async () => { await q(sb.from("bank_items").insert({ domain: f.domain, body: f.body.trim(), proposed_by: ME.id, status: isStaff() ? "active" : "pending" })); m.close(); toast(isStaff() ? "נוסף למרחב הבחירה" : "ההצעה נשלחה לאישור"); }); };
+}
 ROUTES.past = async (v, [id], live) => {
   const { ms, m } = await pickMeeting(id); if (!live()) return; if (!m) { v.innerHTML = '<h1>מפגשים קודמים</h1><p class="empty">עוד לא היו מפגשים.</p>'; return; }
   const D = await meetingData(m); if (!live()) return;
   v.innerHTML = val(h`<div class="h-row noprint"><h1>מפגשים קודמים</h1><button class="btn" data-print>הדפסה</button></div><p class="noprint">${meetSel(ms, m, "past")} ${stBadge("meeting", m.status)}</p>
     <h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>
     ${D.th.length > 0 && h`<section class="card hero2"><h2>${T.buttons.themes}</h2><ol class="concl">${D.th.map(c => h`<li>${c.body}</li>`)}</ol></section>`}
-    ${D.L.map(x => h`<section class="card"><h2>${x.g}</h2><p class="hint">${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol class="concl">${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>אין מסקנות מאושרות.</p>`}
-      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}${sumView(c.summary)}</li>`)}</ul></details>`}</section>`)}
+    ${D.L.map(x => h`<section class="card"><div class="h-row"><h2>${x.g}</h2>${x.s.recording_status !== "none" && mayRead(x.s) && h`<button class="btn sm noprint" data-tr="${x.s.id}" data-tn="${x.g}">הצגת התמלול</button>`}</div><p class="hint">${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol class="concl">${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>אין מסקנות מאושרות.</p>`}
+      ${x.ch.length > 0 && h`<details><summary>האתגרים ומה המציגים לקחו</summary><ul>${x.ch.map(c => h`<li><b>${c.title || "בלי כותרת"}</b>${c.presenter_id && ` · ${nm(c.presenter_id)}`}${c.takeaway && h`<br>${T.texts.takeaway_label}: ${c.takeaway}`}${sumView(c.summary)}${c.source !== "bank" && c.title && (isStaff() || ME.head) && h`<br><button class="lnk noprint" data-tb="${c.title}">${isStaff() ? "הוספה למרחב הבחירה" : "הצעה למרחב הבחירה"}</button>`}</li>`)}</ul></details>`}</section>`)}
     ${!isStaff() && h`<p class="hint">מקבוצות אחרות מוצגות מסקנות מאושרות בלבד.</p>`}`);
 };
 ROUTES.reports = async (v, a, live) => {

@@ -146,7 +146,7 @@ ROUTES.room = async (v, [sid], live) => {
       const f = () => { box.innerHTML = val(h`<ul class="spoke">${present().filter(a => a.profile_id && a.profile_id !== c.presenter_id).map(a => h`<li><button data-sp="${a.profile_id}" aria-pressed="${(c.spoken_ids || []).includes(a.profile_id)}">${nm(a.profile_id)}</button></li>`)}</ul><p class="hint">לוחצים על שם אחרי שדיבר.</p>`);
         $$("[data-sp]", box).forEach(b => b.onclick = () => { const id = b.dataset.sp, L = c.spoken_ids || []; upC(c, { spoken_ids: L.includes(id) ? L.filter(x => x !== id) : [...L, id] }); f(); $(`[data-sp="${id}"]`, box).focus(); }); }; f(); refreshPeople = f;
     }
-    if (n === 5) { box.innerHTML = val(h`<label>${T.texts.takeaway_label}<textarea id="tk" rows="3" maxlength="1500" placeholder="${T.texts.free_text_hint}">${c.takeaway}</textarea></label>`); let x = c.takeaway; const d = deb(() => upC(c, { takeaway: x.trim() })); $("#tk").oninput = e => { x = e.target.value; d(); }; }
+    if (n === 5) { box.innerHTML = val(h`<label>${T.texts.takeaway_label}<textarea id="tk" rows="3" maxlength="1500" placeholder="${T.texts.free_text_hint}">${c.takeaway}</textarea></label>`); let x = c.takeaway; const d = deb(() => upC(c, { takeaway: x.trim() })); $("#tk").oninput = e => { x = e.target.value; d(); }; if (recorded() && svc && svc.ai) draft(c, t => { const k = $("#tk"); if (!k) return; k.value = x = t; d(); }); }
     const note = () => { const t = $("#nt"); const b = t && t.value.trim(); if (!b) return false; const x = { id: uid(), session_id: sid, challenge_id: c.id, stage: n, body: b, created_at: new Date().toISOString() }; R.notes.push(x); Q.add({ k: "ins", t: "notes", v: { ...x } }); return true; };
     $("#na").onclick = () => { if (note()) active2(); };
     $$("[data-dn]").forEach(b => b.onclick = () => { R.notes = R.notes.filter(x => x.id !== b.dataset.dn); Q.add({ k: "del", t: "notes", id: b.dataset.dn }); active2(); });
@@ -161,6 +161,13 @@ ROUTES.room = async (v, [sid], live) => {
     if (ending) return; ending = true; let n = null; clearInterval(tick);
     if (recorded()) { recPanel(); $("#body").innerHTML = '<section class="card center"><h2>סוגרים את ההקלטה</h2><p>עוד כמה שניות. אל תסגרו את הדף.</p></section>'; if (Rec.on && Rec.sid === sid) await Rec.stop(); else if (Rec.stopping) await Rec.stopping; n = await Up.total(sid); R.s.recording_status = "stopped"; if (svc && svc.ai) R.prop = { st: "wait", at: Date.now() }; }
     ending = false; R.s.status = "concluding"; keep(); Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: n }, want: "concluding" }); if (!live()) return; draw(); scrollTo(0, 0);
+  }
+  // טיוטת סיכום של האתגר, בזמן שלב הסיכום. לא מעכבת את הדיון
+  function draft(c, use) {
+    const box = document.createElement("div"); $("#sb").append(box); const mine = () => box.isConnected && live();
+    const show = s => { box.innerHTML = val(h`${s && s.enough ? h`${sumView(s)}${s.takeaway && h`<p class="hint">מתוך ההקלטה, מה המציג לוקח: ${s.takeaway} <button class="lnk" id="dt">העתקה לשדה</button></p>`}` : h`<p class="hint">${s ? "עוד לא נקלט די תוכן לסיכום אוטומטי." : "הסיכום האוטומטי לא התקבל. אפשר להמשיך בלעדיו."}</p>`}<button class="btn sm" id="dr">רענון הסיכום</button>`); if ($("#dt")) $("#dt").onclick = () => use(s.takeaway); $("#dr").onclick = run; };
+    const run = async () => { box.innerHTML = '<p class="hint">מכינים טיוטת סיכום מתוך ההקלטה...</p>'; await sleep(4000); if (!mine()) return; let s = null; try { s = (await ai({ action: "summarize", session_id: sid, challenge_id: c.id })).summary; } catch (e) { console.error("summary", e); } if (mine()) show(s); };
+    run();
   }
   // ===== הצעות למסקנות מתוך ההקלטה =====
   async function aiStep() {

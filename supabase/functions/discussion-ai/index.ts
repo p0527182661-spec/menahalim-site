@@ -5,7 +5,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 class Err extends Error { status: number; constructor(status: number, m: string) { super(m); this.status = status; } }
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
-const SX = "https://api.soniox.com/v1", STT_RT = "stt-rt-v6", STT_ASYNC = "stt-async-v6";
+const STT_RT = "stt-rt-v6", STT_ASYNC = "stt-async-v6";
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false, autoRefreshToken: false } });
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -13,8 +13,16 @@ const q = async (p: Any): Promise<Any> => { const { data, error } = await p; if 
 const isId = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/.test(x);
 
 // ===== Soniox =====
+// מפתח של Soniox שייך לאזור אחד. מזהים לבד אם הוא אירופי או רגיל, ולכן כדי לעבור לאירופה מחליפים רק את המפתח
+let zone: { key: string; host: string } | null = null;
+async function host() {
+  const key = env("SONIOX_API_KEY"); if (zone?.key === key) return zone.host;
+  for (const h of ["eu.soniox.com", "soniox.com"]) { const r = await fetch(`https://api.${h}/v1/models`, { headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(10000) }).catch(() => null); await r?.body?.cancel(); if (r?.ok) { zone = { key, host: h }; return h; } }
+  return "soniox.com";
+}
 async function sx(path: string, init: RequestInit = {}) {
-  const r = await fetch(SX + path, { ...init, headers: { Authorization: "Bearer " + env("SONIOX_API_KEY"), ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30000) });
+  const go = async () => fetch(`https://api.${await host()}/v1${path}`, { ...init, headers: { Authorization: "Bearer " + env("SONIOX_API_KEY"), ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30000) });
+  let r = await go(); if (r.status === 401) { await r.body?.cancel(); zone = null; r = await go(); }
   const t = await r.text(); if (!r.ok) { console.error("soniox", path.split("/")[1], r.status, t.slice(0, 300)); throw new Err(502, r.status === 401 || r.status === 403 ? "מפתח התמלול אינו תקין" : r.status === 402 ? "אין יתרה בחשבון התמלול" : "שירות התמלול לא ענה"); }
   return t ? JSON.parse(t) : null;
 }
@@ -178,7 +186,7 @@ Deno.serve(async (req) => {
     if (b.action === "status") return json({ stt: !!env("SONIOX_API_KEY"), ai: !!env("ANTHROPIC_API_KEY") });
     if (b.action === "check") {
       if (me.role !== "admin") throw new Err(403, "אין הרשאה"); const o: Record<string, string> = { stt: "missing", ai: "missing" };
-      if (env("SONIOX_API_KEY")) try { await sx("/auth/temporary-api-key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usage_type: "transcribe_websocket", expires_in_seconds: 1, single_use: true }) }); await sx("/files?limit=1"); o.stt = "ok"; } catch (e) { o.stt = (e as Error).message; }
+      if (env("SONIOX_API_KEY")) try { await sx("/auth/temporary-api-key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usage_type: "transcribe_websocket", expires_in_seconds: 1, single_use: true }) }); await sx("/files?limit=1"); o.stt = "ok"; o.region = (await host()).startsWith("eu.") ? "אירופה" : "ארצות הברית"; } catch (e) { o.stt = (e as Error).message; }
       if (env("ANTHROPIC_API_KEY")) try { await claude("החזר מסקנה אחת: הבדיקה הצליחה.", S_CON, (x) => strs(x?.conclusions)); o.ai = "ok"; } catch (e) { o.ai = (e as Error).message; }
       return json(o);
     }
@@ -191,7 +199,7 @@ Deno.serve(async (req) => {
     if (b.action === "stt-key") {
       if (!s.meetings.recording_enabled || !["pending", "active"].includes(s.status)) throw new Err(409, "ההקלטה אינה פעילה במפגש הזה"); if (!env("SONIOX_API_KEY")) throw new Err(503, "not_configured");
       const k = await sx("/auth/temporary-api-key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usage_type: "transcribe_websocket", expires_in_seconds: 60, single_use: true, max_session_duration_seconds: 14400, client_reference_id: s.id }) });
-      return json({ key: k.api_key, config: { model: STT_RT, audio_format: "auto", language_hints: ["he"], enable_speaker_diarization: true, enable_endpoint_detection: true, context: await context() } });
+      return json({ key: k.api_key, url: `wss://stt-rt.${await host()}/transcribe-websocket`, config: { model: STT_RT, audio_format: "auto", language_hints: ["he"], enable_speaker_diarization: true, enable_endpoint_detection: true, context: await context() } });
     }
     if (b.action === "summarize") { if (!isId(b.challenge_id)) throw new Err(400, "בקשה לא תקינה"); return json(await summarize(s, b.challenge_id)); }
     if (b.action === "conclusions") { if (s.status !== "concluding") throw new Err(409, "הדיון אינו בשלב המסקנות"); return json(await conclusions(s)); }

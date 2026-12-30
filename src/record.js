@@ -44,9 +44,9 @@ const Up = {
     }
     const k = "upl:" + c.sid; store.set(k, [...new Set([...store.get(k, []), c.id])]); c.up = true; c.tries = 0; await DB.tx(s => { s.put(c); });
   },
-  async left(sid) { const L = (await DB.chunks()).filter(c => c.sid === sid); return { up: L.filter(c => !c.up).length, all: L.length, err: L.map(c => c.err).filter(Boolean)[0] }; },
+  async left(sid) { const L = (await DB.chunks()).filter(c => c.sid === sid), n = new Set((await DB.parts()).filter(p => p.sid === sid).map(p => p.id)).size; return { up: L.filter(c => !c.up).length + n, all: L.length + n, err: L.map(c => c.err).filter(Boolean)[0] }; },
   // כמה מקטעים הוקלטו בסך הכול: מה שעלה, ומה שעוד במחשב
-  async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); (await DB.chunks()).filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
+  async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); [...await DB.chunks(), ...await DB.parts()].filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
 };
 setInterval(() => Up.kick(), 4000);
 
@@ -89,7 +89,7 @@ const Rec = {
   async dial() {
     if (!this.on || this.L) return; if (!navigator.onLine) { this.setLive("waiting"); return this.again(3000); }
     this.setLive("connecting"); const L = this.L = { ok: false, t0: null, safe: 0, buf: null, at: Date.now() };
-    try { const k = await ai({ action: "stt-key", session_id: this.sid }); if (this.L !== L || !this.on) return; L.ws = new WebSocket(CFG.stt || "wss://stt-rt.soniox.com/transcribe-websocket", ["soniox-api-key", k.key]);
+    try { const k = await ai({ action: "stt-key", session_id: this.sid }); if (this.L !== L || !this.on) return; L.ws = new WebSocket(k.url, ["soniox-api-key", k.key]);
       L.ws.onopen = () => { if (this.L !== L || !this.on) return L.ws.close(); L.ws.send(JSON.stringify(k.config)); L.t0 = L.safe = this.rel(); L.mr = this.recorder(250, b => { if (L.ws.readyState === 1) L.ws.send(b); }, () => { if (L.ending && L.ws.readyState === 1) L.ws.send(""); }); };
       L.ws.onmessage = e => { try { this.got(L, JSON.parse(e.data)); } catch (x) { console.error("stt", x); this.drop(L); } }; L.ws.onclose = L.ws.onerror = () => this.drop(L);
       L.to = setTimeout(() => { if (!L.ok) this.drop(L); }, 15000);
@@ -149,8 +149,8 @@ function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !
 addEventListener("rec", recBar); addEventListener("hashchange", recBar);
 addEventListener("beforeunload", e => { if (Rec.on) { e.preventDefault(); e.returnValue = ""; } });
 const mmss = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
-async function showTranscript(sid) {
+async function showTranscript(sid, name) {
   const L = []; for (let p = 0; ; p += 1000) { const d = await q(sb.from("transcript_segments").select("start_ms,speaker,body").eq("session_id", sid).order("start_ms").order("id").range(p, p + 999)); L.push(...d); if (d.length < 1000) break; }
-  modal(h`<h2>תמלול הדיון</h2><p class="hint">התמלול אוטומטי, ויש בו שגיאות. מספרי הדוברים עלולים להתחלף באמצע.</p>${L.length ? h`<div class="scroll tall">${L.map(x => h`<p><small dir="ltr">${mmss(x.start_ms)}</small> <b>${x.speaker}</b> ${x.body}</p>`)}</div>` : h`<p class="empty">עוד אין תמלול.</p>`}<div class="row end"><button class="btn main" data-x>סגירה</button></div>`, { wide: true });
+  modal(h`<h2>תמלול הדיון${name && ": " + name}</h2><p class="hint">התמלול אוטומטי, ויש בו שגיאות. מספרי הדוברים עלולים להתחלף באמצע.</p>${L.length ? h`<div class="scroll tall">${L.map(x => h`<p><small dir="ltr">${mmss(x.start_ms)}</small> <b>${x.speaker}</b> ${x.body}</p>`)}</div>` : h`<p class="empty">עוד אין תמלול.</p>`}<div class="row end"><button class="btn main" data-x>סגירה</button></div>`, { wide: true });
 }
 const sumView = s => s && s.enough ? h`<div class="sum"><small>סיכום אוטומטי, לא נבדק</small><p>${s.challenge}</p>${s.inquiry.length > 0 && h`<b>מהחקר</b><ul>${s.inquiry.map(x => h`<li>${x}</li>`)}</ul>`}${s.insights.length > 0 && h`<b>תובנות ועצות</b><ul>${s.insights.map(x => h`<li>${x}</li>`)}</ul>`}</div>` : "";

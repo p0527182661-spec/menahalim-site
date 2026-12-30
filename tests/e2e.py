@@ -54,7 +54,7 @@ try:
     # קבוצה 2 במקביל, מסקנה אחת
     start(h2); h2.click('#all'); h2.click('#go'); h2.click('[data-s=desk]'); h2.click('#nx'); h2.wait_for_selector('#ti'); saved(h2)
     i.goto(B+'#/board'); i.wait_for_selector('#tb tr'); t=i.inner_text('#tb'); ok('live board','הצגה' in t and 'הושלם' in t); i.fill('#tf input','קו משותף ראשון'); i.click('#tf button'); i.wait_for_selector('[data-a]'); ok('missing groups note','קבוצה 2' in i.inner_text('#th .note')); i.locator('[data-a]').check(); i.wait_for_timeout(300); i.screenshot(path=SH+'/board.png',full_page=True)
-    i.goto(B+'#/plenary'); i.wait_for_selector('.dots'); i.locator('.dots button').last.click(); ok('theme on screen','קו משותף ראשון' in i.inner_text('.proj')); i.keyboard.press('ArrowRight'); 
+    i.goto(B+'#/plenary'); i.wait_for_selector('.dots'); i.locator('.dots button').nth(-2).click(); ok('theme on screen','קו משותף ראשון' in i.inner_text('.proj')); i.keyboard.press('ArrowRight'); 
     h2.goto(B+'#/past'); h2.wait_for_selector('.concl'); t=h2.inner_text('#v'); ok('other group conclusions only','מסקנה א' in t and 'איש צוות ותיק' not in t)
     # הצעה, ממלא מקום
     ok('suggest button is off',h2.locator('#sug').count()==0 and a.locator('[data-nav=ideas]').count()==0)

@@ -5,6 +5,7 @@ class Queue {
   stop() { this.dead = true; clearInterval(this.t); removeEventListener("online", this.f); }
   save() { this.full = !store.set(this.key, this.ops); }
   add(op) {
+    if (PRACT) return this.on("ok");
     if (VIEW) { toast(ERR.view_only); if (this.onfail) this.onfail(); return; }
     const last = this.ops.findIndex((o, i) => !(this.busy && i === 0) && o.k === "upd" && op.k === "upd" && o.t === op.t && o.id === op.id);
     if (last >= 0 && last === this.ops.length - 1) Object.assign(this.ops[last].v, op.v); else this.ops.push(op);
@@ -20,7 +21,7 @@ class Queue {
     else if (o.k === "rpc") { try { await rpc(o.n, o.a); } catch (e) { if (/illegal_session_transition/.test(e.message || "")) { const s = await q(sb.from("sessions").select("status").eq("id", o.a.p_session).single()); if (s.status === o.want) return; } throw e; } }
   }
   async flush() {
-    if (this.busy || this.dead) return; if (!this.ops.length) return this.set("ok");
+    if (PRACT || this.busy || this.dead) return; if (!this.ops.length) return this.set("ok");
     this.busy = true; this.set("saving"); let failed = null;
     while (this.ops.length && !this.dead) {
       try { await this.run(this.ops[0]); }
@@ -31,21 +32,23 @@ class Queue {
   }
 }
 ROUTES.room = async (v, [sid], live) => {
-  const lk = "room:" + sid, NET = { ok: "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
+  const lk = "room:" + sid, NET = { ok: PRACT ? "תרגול" : "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
   let R = null, tick, aiT, beeped = null, pick = null, svc = null, ending = false, running = null;
   const Q = new Queue((VIEW ? "view:" : "q:") + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
   Q.onfail = () => load().then(draw).catch(() => { });
   const warn = e => { if (Q.ops.length) { e.preventDefault(); e.returnValue = ""; } };
   addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); clearInterval(aiT); removeEventListener("rec", recPanel); removeEventListener("beforeunload", warn); keep(); };
-  const keep = () => R && !VIEW && store.set(lk, R);
+  const keep = () => R && !VIEW && !PRACT && store.set(lk, R);
   async function load() {
+    if (PRACT) { R = R || await practiceRoom(); return; }
     const s = await q(sb.from("sessions").select("*").eq("id", sid).maybeSingle()); if (!s) { R = null; return; }
     const m = await q(sb.from("meetings").select("*").eq("id", s.meeting_id).maybeSingle());
     const g = ME.groups.find(x => x.id === s.group_id) || {};
     if (!m || m.status !== "open" || !leads(s)) { R = { s, m, g }; return; }
     const by = t => q(sb.from(t).select("*").eq("session_id", sid));
-    const [att, ch, notes, con, mem, past, bank] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain"))]);
-    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt, prop: R && R.prop };
+    const [att, ch, notes, con, mem, past, bank, props] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain")), q(sb.from("proposals").select("id,profile_id,title,body").eq("group_id", s.group_id).is("used_at", null).order("created_at"))]);
+    const cmt = con.length ? await q(sb.from("commitments").select("*").in("conclusion_id", con.map(c => c.id))) : [];
+    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, props, cmt, prev: await previous(s, m), pickAt: R && R.pickAt, prop: R && R.prop };
     keep();
   }
   async function previous(s, m) {
@@ -53,14 +56,15 @@ ROUTES.room = async (v, [sid], live) => {
     if (!ms.length) return null;
     const ss = await q(sb.from("sessions").select("id,meeting_id").eq("group_id", s.group_id).eq("status", "done").in("meeting_id", ms.map(x => x.id)));
     const hit = ms.map(x => ({ x, s: ss.find(y => y.meeting_id === x.id) })).find(o => o.s); if (!hit) return null;
-    const [c, ch] = await Promise.all([q(sb.from("conclusions").select("body,position").eq("session_id", hit.s.id).eq("status", "approved").order("position")), q(sb.from("challenges").select("title,takeaway,presenter_id,position").eq("session_id", hit.s.id).order("position"))]);
-    return { m: hit.x, c, ch: ch.filter(x => x.takeaway) };
+    const [c, ch] = await Promise.all([q(sb.from("conclusions").select("id,body,position").eq("session_id", hit.s.id).eq("status", "approved").order("position")), q(sb.from("challenges").select("title,takeaway,presenter_id,position").eq("session_id", hit.s.id).order("position"))]);
+    const cmt = c.length ? await q(sb.from("commitments").select("*").in("conclusion_id", c.map(x => x.id))) : [];
+    return { m: hit.x, c, cmt, ch: ch.filter(x => x.takeaway) };
   }
-  R = VIEW ? null : store.get(lk, null);
+  R = VIEW || PRACT ? null : store.get(lk, null);
   if (Q.ops.length) await Q.flush();
   try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
   if (!live()) { Q.stop(); return; }
-  if (R && R.att) noticeBar(R.m.id, live);
+  if (R && R.att && !PRACT) noticeBar(R.m.id, live);
   // האם השרת מוכן להקלטה ולסיכומים
   if (VIEW) svc = { stt: true, ai: true }; else if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
   const canRec = () => R.m.recording_enabled && svc && svc.stt && recOk(), recorded = () => R.s.recording_status !== "none";
@@ -117,8 +121,9 @@ ROUTES.room = async (v, [sid], live) => {
   let refreshPeople = () => { };
   function pending() {
     refreshPeople = () => { }; const p = R.prev;
-    $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => h`<li>${c.body}</li>`)}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
+    $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => { const L = (p.cmt || []).filter(x => x.conclusion_id === c.id); return h`<li>${c.body}${L.length > 0 && h`<ul class="cmts">${L.map(x => commitLine(x, true))}</ul>`}</li>`; })}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
       ${agendaView(R.m) && h`<details class="card"><summary><b>סדר היום</b></summary>${agendaView(R.m)}</details>`}<section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">הכנת ההקלטה והתחלה</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">מתחילים את הדיון</button>`}</section>`);
+    $$("[data-cr]").forEach(b => b.onclick = () => { const x = p.cmt.find(y => y.id === b.dataset.cr), r = x.result === b.dataset.v ? null : b.dataset.v; x.result = r; keep(); Q.add({ k: "upd", t: "commitments", id: x.id, v: { result: r } }); pending(); });
     if ($("#gr")) $("#gr").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; const stream = await recSetup(); if (!stream) return; go(); begin(stream); };
     const go = () => { R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
     $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; go(); };
@@ -203,14 +208,14 @@ ROUTES.room = async (v, [sid], live) => {
     const ready = () => $("#nx").disabled = !pick || (pick.source === "bank" && !pick.item);
     $$("[data-s]").forEach(b => b.onclick = () => { pick = { source: b.dataset.s }; $$("[data-s]").forEach(x => x.setAttribute("aria-pressed", x === b)); bank(); ready(); });
     function bank() {
-      const box = $("#bk"); if (pick.source !== "bank") { box.innerHTML = ""; return; }
+      const box = $("#bk"), pl = R.props || []; if (pick.source === "desk" && pl.length) { box.innerHTML = val(h`<h3>אתגרים שנשלחו מראש</h3><ul class="bank">${pl.map(x => h`<li><button data-pp="${x.id}" aria-pressed="${pick.prop === x.id}"><b>${nm(x.profile_id)}:</b> ${x.title}${x.body && h`<br><small>${x.body}</small>`}</button></li>`)}</ul><p class="hint">אפשר לבחור אחד מהם, או להמשיך בלי לבחור.</p>`); $$("[data-pp]", box).forEach(b => b.onclick = () => { pick.prop = pick.prop === b.dataset.pp ? null : b.dataset.pp; bank(); }); return; } if (pick.source !== "bank") { box.innerHTML = ""; return; }
       const doms = [...new Set(R.bank.map(x => x.domain))]; if (!pick.dom) pick.dom = doms[0];
       box.innerHTML = val(h`<div class="tabs">${doms.map(d => h`<button data-d="${d}" aria-pressed="${d === pick.dom}">${d}</button>`)}</div><ul class="bank">${R.bank.filter(x => x.domain === pick.dom).map(x => h`<li><button data-i="${x.id}" aria-pressed="${pick.item === x.id}">${x.body}</button></li>`)}</ul>`);
       $$("[data-d]", box).forEach(b => b.onclick = () => { pick.dom = b.dataset.d; bank(); }); $$("[data-i]", box).forEach(b => b.onclick = () => { pick.item = b.dataset.i; bank(); ready(); });
     }
-    $("#nx").onclick = () => { const it = pick.item && R.bank.find(x => x.id === pick.item), now = new Date().toISOString();
-      const c = { id: uid(), session_id: sid, position: Math.max(0, ...R.ch.map(x => x.position)) + 1, source: pick.source, bank_item_id: pick.source === "bank" ? it.id : null, title: (it ? it.body : pick.source === "topic" ? R.m.topic : "").slice(0, 120), stage_times: { 1: R.pickAt, 2: now } };
-      R.ch.push({ ...c, presenter_id: null, spoken_ids: [], takeaway: "" }); Q.add({ k: "ins", t: "challenges", v: c }); R.pickAt = null; upS({ current_challenge_id: c.id, current_stage: 2 }); draw(); scrollTo(0, 0); };
+    $("#nx").onclick = () => { const it = pick.item && R.bank.find(x => x.id === pick.item), pp = pick.prop && R.props.find(x => x.id === pick.prop), who = pp && R.mem.includes(pp.profile_id) ? pp.profile_id : null, now = new Date().toISOString();
+      const c = { id: uid(), session_id: sid, position: Math.max(0, ...R.ch.map(x => x.position)) + 1, source: pick.source, bank_item_id: pick.source === "bank" ? it.id : null, title: (it ? it.body : pp ? pp.title : pick.source === "topic" ? R.m.topic : "").slice(0, 120), stage_times: { 1: R.pickAt, 2: now }, ...(who ? { presenter_id: who } : {}) };
+      R.ch.push({ ...c, presenter_id: who, spoken_ids: [], takeaway: "" }); Q.add({ k: "ins", t: "challenges", v: c }); if (pp) { R.props = R.props.filter(x => x !== pp); Q.add({ k: "upd", t: "proposals", id: pp.id, v: { used_at: now } }); } R.pickAt = null; upS({ current_challenge_id: c.id, current_stage: 2 }); draw(); scrollTo(0, 0); };
     if ($("#en")) $("#en").onclick = async () => { if (await ask("לסיים את הדיון ולעבור לכתיבת המסקנות?", T.buttons.end_session)) finish(); };
     timer(R.pickAt, S[0].minutes, "p" + R.ch.length);
   }
@@ -240,8 +245,9 @@ ROUTES.room = async (v, [sid], live) => {
   }
   function done() {
     refreshPeople = () => { };
-    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => h`<li>${c.body}</li>`)}</ol><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => { const L = (R.cmt = R.cmt || []).filter(x => x.conclusion_id === c.id), F = people().filter(id => R.mem.includes(id) && !L.some(x => x.profile_id === id)); return h`<li>${c.body}<div class="try">${L.map(x => h`<span class="chip">${nm(x.profile_id)}<button data-xm="${x.id}" aria-label="הסרת ${nm(x.profile_id)}">×</button></span>`)}${F.length > 0 && h`<select data-am="${c.id}" aria-label="מי מנסה את מסקנה ${c.position}"><option value="">${L.length ? "ועוד מי?" : "מי מנסה את זה?"}</option>${F.map(id => h`<option value="${id}">${nm(id)}</option>`)}</select>`}</div></li>`; })}</ol><p class="hint">מי שמסומן יופיע במפגש הבא ב"מה קרה מאז", והשם גלוי רק לקבוצה ולמפקח.</p><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
     if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid));
+    $$("[data-am]").forEach(s => s.onchange = () => { if (!s.value) return; const x = { id: uid(), conclusion_id: s.dataset.am, profile_id: s.value }; R.cmt.push({ ...x, due: null, result: null }); keep(); Q.add({ k: "ins", t: "commitments", v: x }); done(); }); $$("[data-xm]").forEach(b => b.onclick = () => { R.cmt = R.cmt.filter(x => x.id !== b.dataset.xm); keep(); Q.add({ k: "del", t: "commitments", id: b.dataset.xm }); done(); });
     $("#ro").onclick = async () => { if (!await ask("לפתוח את המסקנות לתיקון? הן יוסרו מהמליאה עד לאישור חוזר.", T.buttons.reopen)) return; R.s.status = "concluding"; R.con.forEach(c => c.status = "draft"); Q.add({ k: "rpc", n: "app_reopen_conclusions", a: { p_session: sid }, want: "concluding" }); draw(); };
   }
   draw(); Q.flush();

@@ -18,7 +18,7 @@ function gameHome(v, { g, c, L }) {
   const u = "#/games/" + g.slug;
   v.innerHTML = val(h`<p><a href="#/games">לכל המשחקים</a></p><h1>${g.name}</h1><section class="card hero"><div><h2>${L.length} קלפים, מסך אחד</h2><p>המשתתפים אינם צריכים מכשיר. מספיקים דף ועט לכל צוות.</p></div><a class="btn gold big" href="${u}/play">הפעלת המשחק</a></section>
     <section class="card"><h2>מהלך המשחק</h2><ol class="guide">${c.steps.map(s => h`<li>${s}</li>`)}</ol></section>
-    <div class="tiles"><a class="card" href="${u}/print"><h3>קלפים להדפסה</h3><p>שני קלפים בכל עמוד A4 לרוחב</p></a><a class="card" href="${u}/guide"><h3>דף למנחה</h3><p>המהלך וכל התשובות בעמוד אחד</p></a>${isAdmin() && h`<a class="card" href="${u}/edit"><h3>עריכת הקלפים</h3><p>פתוח למנהל המערכת בלבד</p></a>`}</div>${gFoot(c)}`);
+    <div class="tiles"><a class="card" href="${u}/print"><h3>קלפים להדפסה</h3><p>ארבעה קלפים בכל עמוד A4 לרוחב</p></a><a class="card" href="${u}/guide"><h3>דף למנחה</h3><p>המהלך וכל התשובות בעמוד אחד</p></a>${isAdmin() && h`<a class="card" href="${u}/edit"><h3>עריכת הקלפים</h3><p>פתוח למנהל המערכת בלבד</p></a>`}</div>${gFoot(c)}`);
 }
 function gamePlay(v, { g, c, L }) {
   const key = "game:" + g.slug, N = L.length + 2, sv = store.get(key, {}), sc = Array.isArray(sv.sc) && sv.sc.length ? sv.sc : [0, 0, 0];
@@ -59,13 +59,13 @@ function gamePlay(v, { g, c, L }) {
 // הדפדפן מרשה צליל רק אחרי לחיצה, ולכן מכינים אותו כבר בהפעלת השעון
 function beepWarm() { try { beep.c = new (window.AudioContext || window.webkitAudioContext)(); beep.c.resume(); } catch { } }
 function gamePrint(v, { g, c, L }) {
-  const pairs = []; for (let k = 0; k < L.length; k += 2) pairs.push([L[k], L[k + 1]]);
+  const four = []; for (let k = 0; k < L.length; k += 4) four.push([0, 1, 2, 3].map(j => L[k + j]));
   const stop = x => x.stop_card && h`<p class="gstop">${c.stop_card_text}</p>`;
   const face = (x, b) => x ? h`<article class="gc ${x.stop_card ? "stop" : ""}"><header><span>${g.name}</span><b>${x.position}</b></header>${b ? h`<div class="gin"><h3>מוגבלויות אפשריות</h3><ul>${gParts(x.back).map(p => h`<li>${p}</li>`)}</ul><h3>שאלת ההבחנה</h3><p class="qq">${x.question}</p>${stop(x)}</div>` : h`<div class="gin mid1"><small>הסימן שנצפה</small><h2>${x.front}</h2>${stop(x)}</div>`}${gFoot(c)}</article>` : h`<article class="gc blank"></article>`;
-  // בגב העמוד הסדר מתהפך, כדי שכל גב ייפול מאחורי החזית שלו
+  // בגב העמוד הסדר מתהפך בכל שורה, כדי שכל גב ייפול מאחורי החזית שלו
   v.innerHTML = val(h`<style>@page{size:A4 landscape;margin:0}</style><div class="noprint"><p><a href="#/games/${g.slug}">חזרה לדף המשחק</a></p><div class="h-row"><h1>קלפים להדפסה</h1><button class="btn main" data-print>הדפסה</button></div>
-    <div class="card"><p><b>הדפסה דו-צדדית:</b> בחלון ההדפסה בוחרים "הדפסה משני הצדדים" עם היפוך על הצד הקצר, וחותכים כל דף באמצע.</p><p><b>אין הדפסה דו-צדדית?</b> מדפיסים רגיל, חותכים, ומדביקים כל גב לחזית עם אותו מספר.</p><p class="hint">בחלון ההדפסה משאירים את הגודל על 100% ואת השוליים על ברירת המחדל. מומלץ דף עבה.</p></div></div>
-    <div class="gpages">${pairs.map(([a, b]) => h`<div class="gp">${face(a)}${face(b)}</div><div class="gp">${face(b, 1)}${face(a, 1)}</div>`)}</div>`);
+    <div class="card"><p><b>הדפסה דו-צדדית:</b> בחלון ההדפסה בוחרים "הדפסה משני הצדדים" עם היפוך על הצד הקצר, וחותכים כל דף לארבעה, לאורך הקווים.</p><p><b>אין הדפסה דו-צדדית?</b> מדפיסים רגיל, חותכים, ומדביקים כל גב לחזית עם אותו מספר.</p><p class="hint">בחלון ההדפסה משאירים את הגודל על 100% ואת השוליים על ברירת המחדל. מומלץ דף עבה.</p></div></div>
+    <div class="gpages">${four.map(([a, b, d, e]) => h`<div class="gp">${[a, b, d, e].map(x => face(x))}</div><div class="gp">${[b, a, e, d].map(x => face(x, 1))}</div>`)}</div>`);
 }
 function gameGuide(v, { g, c, L }) {
   v.innerHTML = val(h`<style>@page{size:A4;margin:11mm}</style><p class="noprint"><a href="#/games/${g.slug}">חזרה לדף המשחק</a></p><article class="card sheet gg"><h1>${g.name}: דף למנחה</h1><ol>${c.steps.map(s => h`<li>${s}</li>`)}</ol>

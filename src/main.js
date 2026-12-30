@@ -1,6 +1,19 @@
-const sb = supabase.createClient(CFG.url, CFG.key, { auth: { storageKey: "mm-auth" } });
+// מצב צפייה של מנהל המערכת: {r: inspector | head | principal, g: קבוצה}. ההרשאות עצמן מצומצמות במסד, לפי הכותרת x-view-as
+const VIEWER = "00000000-0000-0000-0000-000000000000", VIEW_OK = /\/rpc\/app_(whoami|live_board|past_presenters)\b/;
+let VIEW = null; try { VIEW = JSON.parse(sessionStorage.getItem("mm-view")); } catch { }
+const vfetch = (u, o = {}) => {
+  const s = String(u && u.url || u), m = (o.method || "GET").toUpperCase(); if (!VIEW || s.includes("/auth/v1/")) return fetch(u, o);
+  if (!/^(GET|HEAD)$/.test(m) && !VIEW_OK.test(s)) return Promise.resolve(new Response(JSON.stringify({ code: "VIEW", message: "view_only", error: ERR.view_only }), { status: 403, headers: { "content-type": "application/json" } }));
+  const H = new Headers(o.headers); if (s.includes("/rest/v1/")) H.set("x-view-as", VIEW.r === "inspector" ? VIEW.r : VIEW.r + ":" + VIEW.g); return fetch(u, { ...o, headers: H });
+};
+function setView(x) { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה לפני שעוברים למצב צפייה", true); try { x ? sessionStorage.setItem("mm-view", JSON.stringify(x)) : sessionStorage.removeItem("mm-view"); } catch { return toast("הדפדפן אינו מאפשר לעבור למצב צפייה", true); } location.hash = ""; location.reload(); }
+const VIEWS = { inspector: ["מפקח", "כל הקבוצות, הלוח החי, המליאה וניהול המפגשים"], head: ["ראש ח'", "חדר הקבוצה שלו, מרחב הבחירה ודוח הנוכחות"], principal: ["מנהל רגיל", "מסקנות מאושרות, הקבוצה שלו והמשחקים"] };
+const sb = supabase.createClient(CFG.url, CFG.key, { auth: { storageKey: "mm-auth" }, global: { fetch: vfetch } });
+// הכפתור "הצעה לשיפור" והלשונית שלו כבויים בינתיים, לבקשת עורך האתר. להחזרה: true
+const SUGGEST = false;
 let ME = null, P = {}, SET = {}, leave = null, navId = 0;
 const nm = id => { const p = P[id]; return p ? [p.title, p.first_name, p.last_name].filter(Boolean).join(" ") : ""; };
+const leads = s => VIEW ? VIEW.r === "head" && s.group_id === VIEW.g : s.leader_id === ME.id;
 const isAdmin = () => ME.role === "admin", isStaff = () => ME.role !== "principal";
 const mailOf = phone => phone + "@u.merhav-menahalim.pages.dev";
 const cleanPhone = s => { s = String(s ?? "").trim(); if (/^[\d.]+e\+?\d+$/i.test(s)) s = String(Math.round(Number(s))); s = s.replace(/\D/g, "").replace(/^00/, "").replace(/^972/, "0").replace(/^00/, "0"); return /^[2-9]\d{7,8}$/.test(s) ? "0" + s : s; };
@@ -15,7 +28,7 @@ async function boot() {
   if (!session) return loginPage();
   try { await loadMe(session.user.id); } catch (e) {
     const c = store.get("me", null);
-    if (isNet(e) && c && c.uid === session.user.id) { ME = c.ME; P = c.P; SET = c.SET; }
+    if (!VIEW && isNet(e) && c && c.uid === session.user.id) { ME = c.ME; P = c.P; SET = c.SET; }
     else { console.error(e); $("#app").innerHTML = val(h`<div class="boot"><p>${heErr(e)}</p><button class="btn main" data-reload>לנסות שוב</button></div>`); return; }
   }
   if (!ME) { await sb.auth.signOut({ scope: "local" }); return loginPage("הכניסה שלכם אינה פעילה. פנו למנהל המערכת"); }
@@ -23,10 +36,13 @@ async function boot() {
 }
 async function loadMe(u) {
   const mine = await q(sb.rpc("app_whoami"));
+  if (VIEW && mine !== VIEWER) { VIEW = null; try { sessionStorage.removeItem("mm-view"); } catch { } return loadMe(u); }
   if (!mine) { ME = null; return; }
   const [ps, gm, gs, st] = await Promise.all([q(sb.from("profiles").select("id,title,first_name,last_name,institution,city,role,active")), q(sb.from("group_members").select("*").is("valid_to", null)), q(sb.from("groups").select("*").order("position")), q(sb.from("settings").select("*"))]);
   P = Object.fromEntries(ps.map(p => [p.id, p])); SET = Object.fromEntries(st.map(s => [s.key, s.value]));
   ME = { ...P[mine], groups: gs, members: gm, head: gm.some(m => m.profile_id === mine && m.role === "head") };
+  if (VIEW) { const role = VIEW.r === "inspector" ? "inspector" : "principal", x = { id: VIEWER, title: "", first_name: VIEWS[VIEW.r][0], last_name: "(צפייה)", institution: "", city: "", role, active: true }; if (role === "principal" && !gs.some(g => g.id === VIEW.g)) return setView(null);
+    P[VIEWER] = x; ME = { ...x, groups: gs, members: role === "principal" ? [...gm, { group_id: VIEW.g, profile_id: VIEWER, role: VIEW.r === "head" ? "head" : "member", valid_to: null }] : gm, head: VIEW.r === "head" }; return; }
   store.set("me", { uid: u, ME, P, SET });
 }
 function loginPage(msg) {
@@ -60,15 +76,24 @@ function codeBox(list, after) {
   $$("[data-k8]", m.el).forEach(b => b.onclick = () => copy(list[b.dataset.k8].code));
   $$("[data-c]", m.el).forEach(b => b.onclick = () => copy(line(list[b.dataset.c])));
 }
-const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], ["games", "משחקים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
+const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], ["games", "משחקים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], SUGGEST && isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
 function shell() {
   $("#app").innerHTML = val(h`<header class="top"><div class="wrap"><a class="brand" href="#/"><span class="lg"><img src="logo.webp" alt=""></span><span><b>${T.site.name}</b><small>${T.site.tagline}</small></span></a>
-    <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span><button class="btn sm ghost" id="sug">${T.buttons.suggest}</button><button class="btn sm ghost" id="out">יציאה</button></div></div>
+    <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span>${SUGGEST && h`<button class="btn sm ghost" id="sug">${T.buttons.suggest}</button>`}${isAdmin() && h`<button class="btn sm ghost" id="va">צפייה בתור...</button>`}<button class="btn sm ghost" id="out">יציאה</button></div></div>
     <nav class="wrap" aria-label="תפריט ראשי">${NAV().map(([k, t]) => h`<a href="#/${k}" data-nav="${k}">${t}</a>`)}</nav></header>
+    ${VIEW && h`<div class="vbar" role="status"><div class="wrap"><b>מצב צפייה: ${VIEWS[VIEW.r][0]}</b>${VIEW.r !== "inspector" && h`<select id="vg" aria-label="הקבוצה">${ME.groups.filter(g => g.active).map(g => h`<option value="${g.id}" ${new Raw(g.id === VIEW.g ? "selected" : "")}>${g.name}</option>`)}</select>`}<span>רואים בדיוק מה שהוא רואה. שום דבר לא נשמר.</span><button class="btn sm" id="vx">חזרה למנהל המערכת</button></div></div>`}
     <main class="wrap" id="v" tabindex="-1"></main>`);
+  if ($("#va")) $("#va").onclick = viewAs; if ($("#vx")) $("#vx").onclick = () => setView(null); if ($("#vg")) $("#vg").onchange = e => setView({ r: VIEW.r, g: e.target.value });
   $("#out").onclick = async () => { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה בחדר הקבוצה לפני היציאה", true); if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
-  $("#sug").onclick = suggest; net();
+  if ($("#sug")) $("#sug").onclick = suggest; net();
 }
+function viewAs() {
+  const gs = ME.groups.filter(g => g.active);
+  const m = modal(h`<h2>צפייה באתר בתור...</h2><p class="hint">האתר ייפתח כפי שהוא נראה לבעל התפקיד. במצב הזה אי אפשר לשנות דבר.</p>${gs.length > 0 && h`<label>קבוצה, לראש ח' ולמנהל רגיל<select id="vgs">${gs.map(g => h`<option value="${g.id}">${g.name}</option>`)}</select></label>`}<div class="src va">${Object.entries(VIEWS).map(([k, [t, d]]) => h`<button data-v="${k}" ${new Raw(k !== "inspector" && !gs.length ? "disabled" : "")}><b>${t}</b>${d}</button>`)}</div><div class="row end"><button class="btn" data-x>ביטול</button></div>`);
+  $$("[data-v]", m.el).forEach(b => b.onclick = () => setView({ r: b.dataset.v, g: b.dataset.v === "inspector" ? null : $("#vgs").value }));
+}
+// במצב צפייה חדר הקבוצה מוצג כפי שהוא, והכפתורים שבו אינם פועלים
+document.addEventListener("click", e => { if (VIEW && document.body.className.startsWith("p-room") && e.target.closest("#v button")) { e.preventDefault(); e.stopPropagation(); toast(ERR.view_only); } }, true);
 const net = () => { const n = $("#net"); if (n) { n.textContent = navigator.onLine ? "" : "אין חיבור"; } };
 addEventListener("online", net); addEventListener("offline", net);
 const ROUTES = {};
@@ -93,7 +118,7 @@ const meetTitle = m => h`${m.title}${m.kind === "trial" && h` <span class="badge
 ROUTES[""] = async (v, a, live) => {
   const [ms, ss] = await Promise.all([q(sb.from("meetings").select("*").order("meeting_date", { ascending: false }).limit(12)), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status"))]); if (!live()) return;
   const g = Object.fromEntries(ME.groups.map(x => [x.id, x])), open = ms.filter(m => m.status === "open"), drafts = ms.filter(m => m.status === "draft").reverse(), next = drafts.find(m => m.meeting_date >= today());
-  const mine = open.flatMap(m => ss.filter(s => s.meeting_id === m.id && s.leader_id === ME.id).map(s => ({ m, s })));
+  const mine = open.flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s })));
   v.innerHTML = val(h`<h1>שלום, ${nm(ME.id)}</h1>
     ${mine.map(({ m, s }) => h`<section class="card hero"><div><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p><p>${g[s.group_id]?.name} · ${stBadge("session", s.status)}</p></div><a class="btn gold big" href="#/room/${s.id}">כניסה לחדר הקבוצה</a></section>`)}
     ${open.filter(m => isStaff() || !mine.some(x => x.m.id === m.id)).map(m => h`<section class="card"><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}</p>${isStaff() && h`<div class="row"><a class="btn main" href="#/board/${m.id}">לוח מפגש חי</a><a class="btn" href="#/plenary/${m.id}">מסך מליאה</a></div>`}</section>`)}

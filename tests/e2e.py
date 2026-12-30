@@ -3,8 +3,8 @@ from playwright.sync_api import sync_playwright
 os.chdir('/home/claude/menahalim-site/tests'); TOK='t'*30; subprocess.run(['sh','db.sh',TOK],check=True)
 srv=subprocess.Popen(['node','server.js']); time.sleep(3)
 B='http://localhost:8080/'; errs=[]; n=0; SH='/tmp/shots'; os.makedirs(SH,exist_ok=True)
-def ok(name,c):
-    global n; n+=1; print(('  ok ' if c else 'FAIL ')+name); 
+def ok(name,c,i=''):
+    global n; n+=1; print(('  ok ' if c else 'FAIL ')+name,'' if c else i); 
     if not c: errs.append(name)
 def sql(s): return subprocess.run(['psql','-h','/tmp/pg','-p','5544','-U','postgres','-d','e2e','-qAt','-c',s],capture_output=True,text=True).stdout.strip()
 try:
@@ -12,7 +12,7 @@ try:
     br=p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
     def new(vp=(1280,860)):
         c=br.new_context(viewport={'width':vp[0],'height':vp[1]},locale='he-IL',accept_downloads=True); g=c.new_page(); g.set_default_timeout(9000)
-        g.on('pageerror',lambda e:errs.append('JS '+str(e))); g.on('console',lambda m:(m.type=='error' and not re.search('ERR_INTERNET|Failed to load resource|op |fetch|code: FN',m.text)) and errs.append('CONSOLE '+m.text[:200])); return c,g
+        g.on('pageerror',lambda e:errs.append('JS '+str(e))); g.on('console',lambda m:(m.type=='error' and not re.search('ERR_INTERNET|Failed to load resource|op |fetch|code: FN|code: VIEW',m.text)) and errs.append('CONSOLE '+m.text[:200])); return c,g
     def login(ph,cd,**k):
         c,g=new(**k); g.goto(B); g.fill('[name=phone]',ph); g.fill('[name=code]',cd); g.click('button'); g.wait_for_selector('.top'); return c,g
     ca,a=new(); a.goto(B+'#setup='+TOK); a.fill('[name=first_name]','מנהל'); a.fill('[name=last_name]','ניסיון'); a.fill('[name=phone]','050-0000001'); a.click('button')
@@ -57,7 +57,23 @@ try:
     i.goto(B+'#/plenary'); i.wait_for_selector('.dots'); i.locator('.dots button').last.click(); ok('theme on screen','קו משותף ראשון' in i.inner_text('.proj')); i.keyboard.press('ArrowRight'); 
     h2.goto(B+'#/past'); h2.wait_for_selector('.concl'); t=h2.inner_text('#v'); ok('other group conclusions only','מסקנה א' in t and 'איש צוות ותיק' not in t)
     # הצעה, ממלא מקום
-    h2.click('#sug'); h2.fill('.dlg textarea','הצעה <b>x</b>'); h2.click('.dlg .main'); h2.wait_for_function("document.querySelector('#toast').innerText.includes('תודה')"); a.goto(B+'#/ideas'); a.wait_for_selector('.pre'); ok('suggestion escaped','<b>x</b>' in a.inner_text('.pre'))
+    ok('suggest button is off',h2.locator('#sug').count()==0 and a.locator('[data-nav=ideas]').count()==0)
+    # מצב צפייה
+    gid={k:sql(f"select id from groups where name='{k}'") for k in('קבוצה 1','קבוצה 2')}; snap=lambda:sql("select md5(string_agg(t,'')) from (select s::text t from sessions s union all select c::text from challenges c union all select c::text from conclusions c union all select b::text from bank_items b union all select a::text from attendance a order by 1) x"); before=snap()
+    def view(r,g=None):
+        if a.locator('#vx').count(): a.click('#vx'); a.wait_for_selector('#va')
+        a.click('#va'); g and a.select_option('#vgs',gid[g]); r=='head' and a.screenshot(path=SH+'/view_pick.png'); a.click(f'[data-v={r}]'); a.wait_for_selector('.vbar'); a.wait_for_selector('.tiles')
+    nav=lambda g:g.locator('nav a').all_inner_texts()
+    view('inspector'); ok('view inspector nav',nav(a)==nav(i),(nav(a),nav(i))); a.goto(B+'#/board'); a.wait_for_selector('#tb tr'); ok('view inspector board','הצגה' in a.inner_text('#tb')); a.goto(B+'#/bank'); a.wait_for_selector('[data-rm]'); a.locator('[data-rm]').first.click(); a.click('#ok'); a.wait_for_selector('#toast.bad'); ok('view cannot delete','מצב צפייה' in a.inner_text('#toast') and snap()==before)
+    view('head','קבוצה 2'); ok('view head nav',nav(a)==nav(h2)); ok('view head sees own room','קבוצה 2' in a.inner_text('.hero')); a.screenshot(path=SH+'/view_head.png'); a.click('.hero a'); a.wait_for_timeout(1500); a.screenshot(path=SH+'/view_room.png'); a.locator('#v button:visible').first.click(); a.wait_for_selector('#toast.on'); ok('room buttons blocked','מצב צפייה' in a.inner_text('#toast') and snap()==before)
+    a.goto(B+'#/past'); a.wait_for_selector('.concl'); t=a.inner_text('#v'); ok('view head: other group conclusions only','מסקנה א' in t and 'איש צוות ותיק' not in t); a.reload(); a.wait_for_selector('.vbar'); ok('view survives refresh',True)
+    view('principal','קבוצה 1'); m1x=nav(a); ok('view principal nav',m1x==['דף הבית','מפגשים קודמים','משחקים'],m1x); ok('principal has no room',a.locator('.hero').count()==0); a.goto(B+'#/people'); a.wait_for_selector('.empty'); ok('principal: people closed','הרשאה' in a.inner_text('.empty'))
+    a.click('#vx'); a.wait_for_selector('#va'); ok('back to admin',a.locator('.vbar').count()==0 and 'הגדרות וגיבוי' in nav(a)); ok('head has no view button',h2.locator('#va').count()==0); ok('nothing changed by viewing',snap()==before)
+    # מחיקת נקודות
+    a.goto(B+'#/bank'); a.wait_for_selector('[data-st=active]'); a.click('[data-st=active]'); used=sql("select bank_item_id from challenges where bank_item_id is not null limit 1"); c0=int(sql("select count(*) from bank_items"))
+    un=sql("select id from bank_items where used_count=0 and status='active' limit 1"); a.click(f'[data-rm="{un}"]'); a.screenshot(path=SH+'/bank_del.png'); a.click('#ok'); a.wait_for_function("document.querySelector('#toast').innerText=='נמחק'"); ok('admin deletes point',int(sql("select count(*) from bank_items"))==c0-1)
+    if used: a.click(f'[data-rm="{used}"]'); a.click('#ok'); a.wait_for_selector('#toast.bad'); ok('used point is kept','נבחרה במפגש' in a.inner_text('#toast') and sql(f"select count(*) from bank_items where id='{used}'")=='1')
+    i.goto(B+'#/bank'); i.wait_for_selector('[data-rm]'); i.locator('[data-rm]').last.click(); i.click('#ok'); i.wait_for_timeout(700); ok('inspector deletes point',int(sql("select count(*) from bank_items"))==c0-2); h2.goto(B+'#/bank'); h2.wait_for_selector('.items'); ok('head cannot delete',h2.locator('[data-rm]').count()==0)
     a.goto(B+'#/meetings/'+m0); a.wait_for_selector('[data-l]'); 
     a.locator('[data-l]').nth(2).select_option(label='מנהל ניסיון (אני)'); a.wait_for_function("document.querySelector('#toast').innerText.includes('עודכן')"); a.goto(B+'#/'); a.wait_for_selector('.hero'); ok('admin substitutes','קבוצה 3' in a.inner_text('.hero'))
     # סגירה

@@ -98,4 +98,19 @@ no('settings by head',W("update settings set value='1'"),'h1'); yes('settings re
 yes('game read',"select count(*) from game_cards",'m1',10); no('game anon',"select count(*) from game_cards",None,'anon')
 for r in('m1','h1','insp'): no('game edit '+r,W("update game_cards set front='x'"),r); no('game add '+r,W("insert into games(slug,name) values('z','z')"),r); no('card delete '+r,W("delete from game_cards"),r)
 yes('game edit admin',W("update game_cards set front=front where position=1"),'admin',1); no('game inactive user',"select count(*) from game_cards",'off')
+# מצב צפייה: הכותרת מצמצמת הרשאות של מנהל המערכת בלבד
+def vq(u,v,sql,ro=True):
+    r=subprocess.run(['psql','-h','/tmp/pg','-p','5544','-U','postgres','-d','t','-qAt','-v','ON_ERROR_STOP=1'],input=f"""set role authenticated; select set_config('request.jwt.claim.sub','{U[u]}',false); select set_config('request.headers','{{"x-view-as":"{v}"}}',false);\nbegin {'read only' if ro else ''};\n\\echo @@\n{sql};\ncommit;""",capture_output=True,text=True)
+    return r.stdout.split('@@\n')[-1].strip() if r.returncode==0 else 'ERR'
+eq=lambda name,a,b:ck(f'{name}: {a} / {b}',a==b)
+plain=lambda u,sql:q(sql,u)[1]
+for t in('meetings','sessions','attendance','challenges','notes','conclusions','transcript_segments','audio_chunks','bank_items','plenary_themes'):
+    c=f"select count(*) from {t}"
+    eq('view inspector = inspector, '+t,vq('admin','inspector',c),plain('insp',c)); eq('view head = head, '+t,vq('admin','head:'+G2,c),plain('h2',c)); eq('view principal = member, '+t,vq('admin','principal:'+G2,c),plain('m2',c))
+eq('view as principal: not admin',vq('admin','principal:'+G2,'select app_export_all()'),'ERR'); eq('view inspector: no contacts',vq('admin','inspector','select count(*) from app_admin_profiles()'),'ERR')
+for u in('m1','h1','insp'):
+    for v in('inspector','head:'+G2,'admin'): eq(f'header ignored for {u} {v}',vq(u,v,"select count(*) from challenges"),plain(u,"select count(*) from challenges"))
+eq('writes blocked in view',vq('admin','inspector',W("update bank_items set status='hidden'"),False),'0'); eq('writes blocked in head view',vq('admin','head:'+G1,W("delete from bank_items"),False),'0'); eq('bad header blocked',vq('admin','admin',"select count(*) from meetings"),'0'); ck('anon header',vq('off','inspector',"select count(*) from meetings")=='0')
+q(f"insert into suggestions(profile_id,body) values('{U['m1']}','למחיקה')"); no('member deletes suggestion',W("delete from suggestions"),'m1'); no('head deletes suggestion',W("delete from suggestions"),'h1'); yes('inspector deletes suggestion',W("delete from suggestions where body='למחיקה'"),'insp',1)
+no('head deletes bank',W("delete from bank_items"),'h1'); yes('inspector deletes unused point',W("delete from bank_items where id=(select id from bank_items where used_count=0 limit 1)"),'insp',1)
 print(n,'tests',fails,'failed')

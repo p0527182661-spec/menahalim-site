@@ -5,6 +5,7 @@ class Queue {
   stop() { this.dead = true; clearInterval(this.t); removeEventListener("online", this.f); }
   save() { this.full = !store.set(this.key, this.ops); }
   add(op) {
+    if (VIEW) { toast(ERR.view_only); if (this.onfail) this.onfail(); return; }
     const last = this.ops.findIndex((o, i) => !(this.busy && i === 0) && o.k === "upd" && op.k === "upd" && o.t === op.t && o.id === op.id);
     if (last >= 0 && last === this.ops.length - 1) Object.assign(this.ops[last].v, op.v); else this.ops.push(op);
     this.save(); this.flush();
@@ -32,16 +33,16 @@ class Queue {
 ROUTES.room = async (v, [sid], live) => {
   const lk = "room:" + sid, NET = { ok: "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
   let R = null, tick, aiT, beeped = null, pick = null, svc = null, ending = false, running = null;
-  const Q = new Queue("q:" + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
+  const Q = new Queue((VIEW ? "view:" : "q:") + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
   Q.onfail = () => load().then(draw).catch(() => { });
   const warn = e => { if (Q.ops.length) { e.preventDefault(); e.returnValue = ""; } };
   addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); clearInterval(aiT); removeEventListener("rec", recPanel); removeEventListener("beforeunload", warn); keep(); };
-  const keep = () => R && store.set(lk, R);
+  const keep = () => R && !VIEW && store.set(lk, R);
   async function load() {
     const s = await q(sb.from("sessions").select("*").eq("id", sid).maybeSingle()); if (!s) { R = null; return; }
     const m = await q(sb.from("meetings").select("*").eq("id", s.meeting_id).maybeSingle());
     const g = ME.groups.find(x => x.id === s.group_id) || {};
-    if (!m || m.status !== "open" || s.leader_id !== ME.id) { R = { s, m, g }; return; }
+    if (!m || m.status !== "open" || !leads(s)) { R = { s, m, g }; return; }
     const by = t => q(sb.from(t).select("*").eq("session_id", sid));
     const [att, ch, notes, con, mem, past, bank] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain"))]);
     R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt, prop: R && R.prop };
@@ -55,12 +56,12 @@ ROUTES.room = async (v, [sid], live) => {
     const [c, ch] = await Promise.all([q(sb.from("conclusions").select("body,position").eq("session_id", hit.s.id).eq("status", "approved").order("position")), q(sb.from("challenges").select("title,takeaway,presenter_id,position").eq("session_id", hit.s.id).order("position"))]);
     return { m: hit.x, c, ch: ch.filter(x => x.takeaway) };
   }
-  R = store.get(lk, null);
+  R = VIEW ? null : store.get(lk, null);
   if (Q.ops.length) await Q.flush();
   try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
   if (!live()) { Q.stop(); return; }
   // האם השרת מוכן להקלטה ולסיכומים
-  if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
+  if (VIEW) svc = { stt: true, ai: true }; else if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
   const canRec = () => R.m.recording_enabled && svc && svc.stt && recOk(), recorded = () => R.s.recording_status !== "none";
   const cur = () => R.ch.find(c => c.id === R.s.current_challenge_id);
   const upS = x => { Object.assign(R.s, x); Q.add({ k: "upd", t: "sessions", id: sid, v: x }); };
@@ -72,7 +73,7 @@ ROUTES.room = async (v, [sid], live) => {
   function draw() {
     flushPend(); pend = []; keep(); clearInterval(tick);
     if (!R || !R.s) { v.innerHTML = '<p class="empty">הדיון לא נמצא.</p>'; return; }
-    if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${R.s.leader_id !== ME.id ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
+    if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${!leads(R.s) ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
     const st = R.s.status;
     v.innerHTML = val(h`<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${stBadge("session", st)}</div></div>
       <div id="rec"></div><div id="att"></div><div id="body"></div>`);

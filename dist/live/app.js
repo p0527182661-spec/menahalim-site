@@ -11,7 +11,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem("mm:" +
 let toastT;
 function toast(m, bad) { const t = $("#toast"); t.textContent = m; t.className = "on" + (bad ? " bad" : ""); clearTimeout(toastT); toastT = setTimeout(() => t.className = "", bad ? 7000 : 3500); }
 const ERR = {
-  not_allowed: "אין לכם הרשאה לפעולה הזו", conclusions_count: "אפשר לאשר בין מסקנה אחת ל-5 מסקנות", only_admin_reopens: "רק מנהל המערכת יכול לפתוח מפגש שנסגר",
+  view_only: "מצב צפייה בלבד. שום דבר לא נשמר ולא השתנה", not_allowed: "אין לכם הרשאה לפעולה הזו", conclusions_count: "אפשר לאשר בין מסקנה אחת ל-5 מסקנות", only_admin_reopens: "רק מנהל המערכת יכול לפתוח מפגש שנסגר",
   illegal_session_transition: "מצב הדיון השתנה בינתיים. רעננו את הדף", illegal_meeting_transition: "מצב המפגש השתנה בינתיים. רעננו את הדף",
   audience_is_fixed: "אי אפשר לשנות את סוג הקבוצות אחרי שהמפגש נוצר", profiles_phone_key: "מספר הטלפון כבר רשום אצל אדם אחר", groups_name_key: "כבר יש קבוצה בשם הזה", profiles_phone_check: "מספר הטלפון אינו תקין" };
 const isNet = e => !!e && (!e.code || /^PGRST30/.test(e.code)) && (!navigator.onLine || /fetch|network|load failed|timeout|JWT expired/i.test(e.message || ""));
@@ -19,7 +19,7 @@ function heErr(e) {
   if (isNet(e)) return "אין חיבור לאינטרנט. נסו שוב כשהחיבור יחזור";
   const m = (e && (e.message || String(e))) || ""; for (const k in ERR) if (m.includes(k)) return ERR[k];
   if (e && e.code === "42501") return "הפעולה לא נשמרה. ייתכן שהמפגש אינו פתוח, או שאין לכם הרשאה";
-  return "משהו השתבש. נסו שוב, ואם זה חוזר שלחו הצעה לשיפור" + (e && e.code ? " (" + e.code + ")" : "");
+  return "משהו השתבש. נסו שוב, ואם זה חוזר פנו למנהל המערכת" + (e && e.code ? " (" + e.code + ")" : "");
 }
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
 const rpc = (n, a) => q(sb.rpc(n, a));
@@ -101,9 +101,22 @@ function parseCsv(t) {
   return rows.filter(r => r.some(Boolean));
 }
 
-const sb = supabase.createClient(CFG.url, CFG.key, { auth: { storageKey: "mm-auth" } });
+// מצב צפייה של מנהל המערכת: {r: inspector | head | principal, g: קבוצה}. ההרשאות עצמן מצומצמות במסד, לפי הכותרת x-view-as
+const VIEWER = "00000000-0000-0000-0000-000000000000", VIEW_OK = /\/rpc\/app_(whoami|live_board|past_presenters)\b/;
+let VIEW = null; try { VIEW = JSON.parse(sessionStorage.getItem("mm-view")); } catch { }
+const vfetch = (u, o = {}) => {
+  const s = String(u && u.url || u), m = (o.method || "GET").toUpperCase(); if (!VIEW || s.includes("/auth/v1/")) return fetch(u, o);
+  if (!/^(GET|HEAD)$/.test(m) && !VIEW_OK.test(s)) return Promise.resolve(new Response(JSON.stringify({ code: "VIEW", message: "view_only", error: ERR.view_only }), { status: 403, headers: { "content-type": "application/json" } }));
+  const H = new Headers(o.headers); if (s.includes("/rest/v1/")) H.set("x-view-as", VIEW.r === "inspector" ? VIEW.r : VIEW.r + ":" + VIEW.g); return fetch(u, { ...o, headers: H });
+};
+function setView(x) { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה לפני שעוברים למצב צפייה", true); try { x ? sessionStorage.setItem("mm-view", JSON.stringify(x)) : sessionStorage.removeItem("mm-view"); } catch { return toast("הדפדפן אינו מאפשר לעבור למצב צפייה", true); } location.hash = ""; location.reload(); }
+const VIEWS = { inspector: ["מפקח", "כל הקבוצות, הלוח החי, המליאה וניהול המפגשים"], head: ["ראש ח'", "חדר הקבוצה שלו, מרחב הבחירה ודוח הנוכחות"], principal: ["מנהל רגיל", "מסקנות מאושרות, הקבוצה שלו והמשחקים"] };
+const sb = supabase.createClient(CFG.url, CFG.key, { auth: { storageKey: "mm-auth" }, global: { fetch: vfetch } });
+// הכפתור "הצעה לשיפור" והלשונית שלו כבויים בינתיים, לבקשת עורך האתר. להחזרה: true
+const SUGGEST = false;
 let ME = null, P = {}, SET = {}, leave = null, navId = 0;
 const nm = id => { const p = P[id]; return p ? [p.title, p.first_name, p.last_name].filter(Boolean).join(" ") : ""; };
+const leads = s => VIEW ? VIEW.r === "head" && s.group_id === VIEW.g : s.leader_id === ME.id;
 const isAdmin = () => ME.role === "admin", isStaff = () => ME.role !== "principal";
 const mailOf = phone => phone + "@u.merhav-menahalim.pages.dev";
 const cleanPhone = s => { s = String(s ?? "").trim(); if (/^[\d.]+e\+?\d+$/i.test(s)) s = String(Math.round(Number(s))); s = s.replace(/\D/g, "").replace(/^00/, "").replace(/^972/, "0").replace(/^00/, "0"); return /^[2-9]\d{7,8}$/.test(s) ? "0" + s : s; };
@@ -118,7 +131,7 @@ async function boot() {
   if (!session) return loginPage();
   try { await loadMe(session.user.id); } catch (e) {
     const c = store.get("me", null);
-    if (isNet(e) && c && c.uid === session.user.id) { ME = c.ME; P = c.P; SET = c.SET; }
+    if (!VIEW && isNet(e) && c && c.uid === session.user.id) { ME = c.ME; P = c.P; SET = c.SET; }
     else { console.error(e); $("#app").innerHTML = val(h`<div class="boot"><p>${heErr(e)}</p><button class="btn main" data-reload>לנסות שוב</button></div>`); return; }
   }
   if (!ME) { await sb.auth.signOut({ scope: "local" }); return loginPage("הכניסה שלכם אינה פעילה. פנו למנהל המערכת"); }
@@ -126,10 +139,13 @@ async function boot() {
 }
 async function loadMe(u) {
   const mine = await q(sb.rpc("app_whoami"));
+  if (VIEW && mine !== VIEWER) { VIEW = null; try { sessionStorage.removeItem("mm-view"); } catch { } return loadMe(u); }
   if (!mine) { ME = null; return; }
   const [ps, gm, gs, st] = await Promise.all([q(sb.from("profiles").select("id,title,first_name,last_name,institution,city,role,active")), q(sb.from("group_members").select("*").is("valid_to", null)), q(sb.from("groups").select("*").order("position")), q(sb.from("settings").select("*"))]);
   P = Object.fromEntries(ps.map(p => [p.id, p])); SET = Object.fromEntries(st.map(s => [s.key, s.value]));
   ME = { ...P[mine], groups: gs, members: gm, head: gm.some(m => m.profile_id === mine && m.role === "head") };
+  if (VIEW) { const role = VIEW.r === "inspector" ? "inspector" : "principal", x = { id: VIEWER, title: "", first_name: VIEWS[VIEW.r][0], last_name: "(צפייה)", institution: "", city: "", role, active: true }; if (role === "principal" && !gs.some(g => g.id === VIEW.g)) return setView(null);
+    P[VIEWER] = x; ME = { ...x, groups: gs, members: role === "principal" ? [...gm, { group_id: VIEW.g, profile_id: VIEWER, role: VIEW.r === "head" ? "head" : "member", valid_to: null }] : gm, head: VIEW.r === "head" }; return; }
   store.set("me", { uid: u, ME, P, SET });
 }
 function loginPage(msg) {
@@ -163,15 +179,24 @@ function codeBox(list, after) {
   $$("[data-k8]", m.el).forEach(b => b.onclick = () => copy(list[b.dataset.k8].code));
   $$("[data-c]", m.el).forEach(b => b.onclick = () => copy(line(list[b.dataset.c])));
 }
-const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], ["games", "משחקים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
+const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], ["games", "משחקים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], SUGGEST && isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
 function shell() {
   $("#app").innerHTML = val(h`<header class="top"><div class="wrap"><a class="brand" href="#/"><span class="lg"><img src="logo.webp" alt=""></span><span><b>${T.site.name}</b><small>${T.site.tagline}</small></span></a>
-    <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span><button class="btn sm ghost" id="sug">${T.buttons.suggest}</button><button class="btn sm ghost" id="out">יציאה</button></div></div>
+    <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span>${SUGGEST && h`<button class="btn sm ghost" id="sug">${T.buttons.suggest}</button>`}${isAdmin() && h`<button class="btn sm ghost" id="va">צפייה בתור...</button>`}<button class="btn sm ghost" id="out">יציאה</button></div></div>
     <nav class="wrap" aria-label="תפריט ראשי">${NAV().map(([k, t]) => h`<a href="#/${k}" data-nav="${k}">${t}</a>`)}</nav></header>
+    ${VIEW && h`<div class="vbar" role="status"><div class="wrap"><b>מצב צפייה: ${VIEWS[VIEW.r][0]}</b>${VIEW.r !== "inspector" && h`<select id="vg" aria-label="הקבוצה">${ME.groups.filter(g => g.active).map(g => h`<option value="${g.id}" ${new Raw(g.id === VIEW.g ? "selected" : "")}>${g.name}</option>`)}</select>`}<span>רואים בדיוק מה שהוא רואה. שום דבר לא נשמר.</span><button class="btn sm" id="vx">חזרה למנהל המערכת</button></div></div>`}
     <main class="wrap" id="v" tabindex="-1"></main>`);
+  if ($("#va")) $("#va").onclick = viewAs; if ($("#vx")) $("#vx").onclick = () => setView(null); if ($("#vg")) $("#vg").onchange = e => setView({ r: VIEW.r, g: e.target.value });
   $("#out").onclick = async () => { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה בחדר הקבוצה לפני היציאה", true); if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
-  $("#sug").onclick = suggest; net();
+  if ($("#sug")) $("#sug").onclick = suggest; net();
 }
+function viewAs() {
+  const gs = ME.groups.filter(g => g.active);
+  const m = modal(h`<h2>צפייה באתר בתור...</h2><p class="hint">האתר ייפתח כפי שהוא נראה לבעל התפקיד. במצב הזה אי אפשר לשנות דבר.</p>${gs.length > 0 && h`<label>קבוצה, לראש ח' ולמנהל רגיל<select id="vgs">${gs.map(g => h`<option value="${g.id}">${g.name}</option>`)}</select></label>`}<div class="src va">${Object.entries(VIEWS).map(([k, [t, d]]) => h`<button data-v="${k}" ${new Raw(k !== "inspector" && !gs.length ? "disabled" : "")}><b>${t}</b>${d}</button>`)}</div><div class="row end"><button class="btn" data-x>ביטול</button></div>`);
+  $$("[data-v]", m.el).forEach(b => b.onclick = () => setView({ r: b.dataset.v, g: b.dataset.v === "inspector" ? null : $("#vgs").value }));
+}
+// במצב צפייה חדר הקבוצה מוצג כפי שהוא, והכפתורים שבו אינם פועלים
+document.addEventListener("click", e => { if (VIEW && document.body.className.startsWith("p-room") && e.target.closest("#v button")) { e.preventDefault(); e.stopPropagation(); toast(ERR.view_only); } }, true);
 const net = () => { const n = $("#net"); if (n) { n.textContent = navigator.onLine ? "" : "אין חיבור"; } };
 addEventListener("online", net); addEventListener("offline", net);
 const ROUTES = {};
@@ -196,7 +221,7 @@ const meetTitle = m => h`${m.title}${m.kind === "trial" && h` <span class="badge
 ROUTES[""] = async (v, a, live) => {
   const [ms, ss] = await Promise.all([q(sb.from("meetings").select("*").order("meeting_date", { ascending: false }).limit(12)), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status"))]); if (!live()) return;
   const g = Object.fromEntries(ME.groups.map(x => [x.id, x])), open = ms.filter(m => m.status === "open"), drafts = ms.filter(m => m.status === "draft").reverse(), next = drafts.find(m => m.meeting_date >= today());
-  const mine = open.flatMap(m => ss.filter(s => s.meeting_id === m.id && s.leader_id === ME.id).map(s => ({ m, s })));
+  const mine = open.flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s })));
   v.innerHTML = val(h`<h1>שלום, ${nm(ME.id)}</h1>
     ${mine.map(({ m, s }) => h`<section class="card hero"><div><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p><p>${g[s.group_id]?.name} · ${stBadge("session", s.status)}</p></div><a class="btn gold big" href="#/room/${s.id}">כניסה לחדר הקבוצה</a></section>`)}
     ${open.filter(m => isStaff() || !mine.some(x => x.m.id === m.id)).map(m => h`<section class="card"><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}</p>${isStaff() && h`<div class="row"><a class="btn main" href="#/board/${m.id}">לוח מפגש חי</a><a class="btn" href="#/plenary/${m.id}">מסך מליאה</a></div>`}</section>`)}
@@ -267,7 +292,7 @@ const Up = {
   // כמה מקטעים הוקלטו בסך הכול: מה שעלה, ומה שעוד במחשב
   async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); [...await DB.chunks(), ...await DB.parts()].filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
 };
-setInterval(() => Up.kick(), 4000);
+setInterval(() => VIEW || Up.kick(), 4000);
 
 const Rec = {
   on: false, sid: null, live: "off", fails: 0, cur: new Set(), text: [], level: 0, skip: 0, L: null,
@@ -381,6 +406,7 @@ class Queue {
   stop() { this.dead = true; clearInterval(this.t); removeEventListener("online", this.f); }
   save() { this.full = !store.set(this.key, this.ops); }
   add(op) {
+    if (VIEW) { toast(ERR.view_only); if (this.onfail) this.onfail(); return; }
     const last = this.ops.findIndex((o, i) => !(this.busy && i === 0) && o.k === "upd" && op.k === "upd" && o.t === op.t && o.id === op.id);
     if (last >= 0 && last === this.ops.length - 1) Object.assign(this.ops[last].v, op.v); else this.ops.push(op);
     this.save(); this.flush();
@@ -408,16 +434,16 @@ class Queue {
 ROUTES.room = async (v, [sid], live) => {
   const lk = "room:" + sid, NET = { ok: "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
   let R = null, tick, aiT, beeped = null, pick = null, svc = null, ending = false, running = null;
-  const Q = new Queue("q:" + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
+  const Q = new Queue((VIEW ? "view:" : "q:") + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
   Q.onfail = () => load().then(draw).catch(() => { });
   const warn = e => { if (Q.ops.length) { e.preventDefault(); e.returnValue = ""; } };
   addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); clearInterval(aiT); removeEventListener("rec", recPanel); removeEventListener("beforeunload", warn); keep(); };
-  const keep = () => R && store.set(lk, R);
+  const keep = () => R && !VIEW && store.set(lk, R);
   async function load() {
     const s = await q(sb.from("sessions").select("*").eq("id", sid).maybeSingle()); if (!s) { R = null; return; }
     const m = await q(sb.from("meetings").select("*").eq("id", s.meeting_id).maybeSingle());
     const g = ME.groups.find(x => x.id === s.group_id) || {};
-    if (!m || m.status !== "open" || s.leader_id !== ME.id) { R = { s, m, g }; return; }
+    if (!m || m.status !== "open" || !leads(s)) { R = { s, m, g }; return; }
     const by = t => q(sb.from(t).select("*").eq("session_id", sid));
     const [att, ch, notes, con, mem, past, bank] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain"))]);
     R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt, prop: R && R.prop };
@@ -431,12 +457,12 @@ ROUTES.room = async (v, [sid], live) => {
     const [c, ch] = await Promise.all([q(sb.from("conclusions").select("body,position").eq("session_id", hit.s.id).eq("status", "approved").order("position")), q(sb.from("challenges").select("title,takeaway,presenter_id,position").eq("session_id", hit.s.id).order("position"))]);
     return { m: hit.x, c, ch: ch.filter(x => x.takeaway) };
   }
-  R = store.get(lk, null);
+  R = VIEW ? null : store.get(lk, null);
   if (Q.ops.length) await Q.flush();
   try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
   if (!live()) { Q.stop(); return; }
   // האם השרת מוכן להקלטה ולסיכומים
-  if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
+  if (VIEW) svc = { stt: true, ai: true }; else if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
   const canRec = () => R.m.recording_enabled && svc && svc.stt && recOk(), recorded = () => R.s.recording_status !== "none";
   const cur = () => R.ch.find(c => c.id === R.s.current_challenge_id);
   const upS = x => { Object.assign(R.s, x); Q.add({ k: "upd", t: "sessions", id: sid, v: x }); };
@@ -448,7 +474,7 @@ ROUTES.room = async (v, [sid], live) => {
   function draw() {
     flushPend(); pend = []; keep(); clearInterval(tick);
     if (!R || !R.s) { v.innerHTML = '<p class="empty">הדיון לא נמצא.</p>'; return; }
-    if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${R.s.leader_id !== ME.id ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
+    if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${!leads(R.s) ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
     const st = R.s.status;
     v.innerHTML = val(h`<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${stBadge("session", st)}</div></div>
       <div id="rec"></div><div id="att"></div><div id="body"></div>`);
@@ -682,7 +708,7 @@ ROUTES.plenary = async (v, [id], live) => {
 const summary = (m, D) => h`<article class="sheet printonly"><h1>סיכום מפגש: ${m.title}</h1><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>${D.th.length > 0 && h`<h2>${T.buttons.themes}</h2><ol>${D.th.map(c => h`<li>${c.body}</li>`)}</ol>`}${D.L.map(x => h`<section><h2>${x.g}</h2><p>${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol>${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>לא אושרו מסקנות.</p>`}</section>`)}</article>`;
 
 // את התמלול רואים המפקח, מנהל המערכת וחברי הקבוצה. ההרשאה עצמה נקבעת במסד
-const mayRead = s => isStaff() || s.leader_id === ME.id || ME.members.some(m => m.profile_id === ME.id && m.group_id === s.group_id);
+const mayRead = s => isStaff() || leads(s) || ME.members.some(m => m.profile_id === ME.id && m.group_id === s.group_id);
 document.addEventListener("click", e => { const t = e.target.closest("[data-tr]"), b = e.target.closest("[data-tb]"); if (t) busy(t, () => showTranscript(t.dataset.tr, t.dataset.tn)); if (b) bankAdd(b.dataset.tb); });
 // אתגר שנדון במפגש נכנס למאגר, בניסוח כללי
 function bankAdd(text) {
@@ -723,15 +749,18 @@ ROUTES.bank = async (v, a, live) => {
       ${isStaff() && h`<div class="tabs">${["pending", "active", "hidden"].map(s => h`<button data-st="${s}" aria-pressed="${s === st}">${T.statuses.bank[s]} (${cnt(s)})</button>`)}</div>`}
       <div class="tabs">${["", ...doms()].map(d => h`<button data-d="${d}" aria-pressed="${d === dom}">${d || "כל התחומים"}</button>`)}</div>
       ${isStaff() && st === "pending" && show.length > 0 && h`<div class="row"><button class="btn sm" id="al">סימון כל המוצגים</button><button class="btn main sm" id="ap" ${new Raw(sel.size ? "" : "disabled")}>אישור המסומנים (${sel.size})</button></div>`}
-      ${show.length ? h`<ul class="items">${show.map(x => h`<li class="card">${isStaff() && st === "pending" && h`<input type="checkbox" data-c="${x.id}" aria-label="סימון" ${new Raw(sel.has(x.id) ? "checked" : "")}>`}<div><p>${x.body}</p><small>${x.domain}${x.used_count > 0 && ` · נבחרה ${x.used_count} פעמים`}${x.proposed_by && ` · ${nm(x.proposed_by)}`}${!isStaff() && x.status !== "active" && ` · ${T.statuses.bank[x.status]}`}</small></div>${isStaff() && h`<div class="row"><button class="btn sm" data-e="${x.id}">עריכה</button>${x.status !== "active" && h`<button class="btn sm main" data-on="${x.id}">${x.status === "hidden" ? "החזרה" : "אישור"}</button>`}${x.status !== "hidden" && h`<button class="btn sm" data-of="${x.id}">הסתרה</button>`}</div>`}</li>`)}</ul>` : h`<p class="empty">אין כאן נקודות.</p>`}`);
+      ${show.length ? h`<ul class="items">${show.map(x => h`<li class="card">${isStaff() && st === "pending" && h`<input type="checkbox" data-c="${x.id}" aria-label="סימון" ${new Raw(sel.has(x.id) ? "checked" : "")}>`}<div><p>${x.body}</p><small>${x.domain}${x.used_count > 0 && ` · נבחרה ${x.used_count} פעמים`}${x.proposed_by && ` · ${nm(x.proposed_by)}`}${!isStaff() && x.status !== "active" && ` · ${T.statuses.bank[x.status]}`}</small></div>${isStaff() && h`<div class="row"><button class="btn sm" data-e="${x.id}">עריכה</button>${x.status !== "active" && h`<button class="btn sm main" data-on="${x.id}">${x.status === "hidden" ? "החזרה" : "אישור"}</button>`}${x.status !== "hidden" && h`<button class="btn sm" data-of="${x.id}">הסתרה</button>`}<button class="btn sm del" data-rm="${x.id}">מחיקה</button></div>`}</li>`)}</ul>` : h`<p class="empty">אין כאן נקודות.</p>`}`);
     $("#nw").onclick = () => form(); $$("[data-st]").forEach(b => b.onclick = () => { st = b.dataset.st; sel.clear(); draw(); }); $$("[data-d]").forEach(b => b.onclick = () => { dom = b.dataset.d; sel.clear(); draw(); });
     if ($("#al")) $("#al").onclick = () => { show.forEach(x => sel.add(x.id)); draw(); }; if ($("#ap")) $("#ap").onclick = e => busy(e.target, () => setSt([...sel], "active"));
     $$("[data-c]").forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.c) : sel.delete(c.dataset.c); const b = $("#ap"); b.disabled = !sel.size; b.textContent = `אישור המסומנים (${sel.size})`; });
+    $$("[data-rm]").forEach(b => b.onclick = async () => { const x = L.find(y => y.id === b.dataset.rm); if (!await ask(`למחוק לצמיתות? "${x.body}"`, "מחיקה")) return;
+      busy(b, async () => { let r; try { r = await q(sb.from("bank_items").delete().eq("id", x.id).select("id")); } catch (e) { if (e.code === "23503") return toast("הנקודה כבר נבחרה במפגש, ולכן אי אפשר למחוק אותה. אפשר להסתיר", true); throw e; } if (!r.length) throw { message: "not_allowed" }; L = L.filter(y => y !== x); sel.delete(x.id); toast("נמחק"); draw(); }); });
     $$("[data-e]").forEach(b => b.onclick = () => form(L.find(x => x.id === b.dataset.e))); $$("[data-on]").forEach(b => b.onclick = () => busy(b, () => setSt([b.dataset.on], "active"))); $$("[data-of]").forEach(b => b.onclick = () => busy(b, () => setSt([b.dataset.of], "hidden")));
   } draw();
 };
 ROUTES.ideas = async (v, a, live) => { const L = await q(sb.from("suggestions").select("*").order("created_at", { ascending: false })); if (!live()) return; const sc = { home: "דף הבית", room: "חדר הקבוצה", board: "לוח חי", plenary: "מליאה", past: "מפגשים קודמים", bank: "מרחב הבחירה", reports: "דוח נוכחות", meetings: "ניהול מפגשים", people: "מנהלים", settings: "הגדרות", guide: "דף הדרכה", ideas: "הצעות" };
-  v.innerHTML = val(h`<h1>הצעות לשיפור</h1>${L.length ? h`<ul class="items">${L.map(x => h`<li class="card"><div><p class="pre">${x.body}</p><small>${nm(x.profile_id)} · ${sc[x.screen] || x.screen} · ${new Date(x.created_at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</small></div><select data-i="${x.id}" aria-label="מצב ההצעה">${Object.entries(T.statuses.suggestion).map(([k, t]) => h`<option value="${k}" ${new Raw(k === x.status ? "selected" : "")}>${t}</option>`)}</select></li>`)}</ul>` : h`<p class="empty">עוד לא נשלחו הצעות.</p>`}`);
+  v.innerHTML = val(h`<h1>הצעות לשיפור</h1>${L.length ? h`<ul class="items">${L.map(x => h`<li class="card"><div><p class="pre">${x.body}</p><small>${nm(x.profile_id)} · ${sc[x.screen] || x.screen} · ${new Date(x.created_at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</small></div><select data-i="${x.id}" aria-label="מצב ההצעה">${Object.entries(T.statuses.suggestion).map(([k, t]) => h`<option value="${k}" ${new Raw(k === x.status ? "selected" : "")}>${t}</option>`)}</select><button class="btn sm del" data-ri="${x.id}">מחיקה</button></li>`)}</ul>` : h`<p class="empty">עוד לא נשלחו הצעות.</p>`}`);
+  $$("[data-ri]").forEach(b => b.onclick = async () => { if (await ask("למחוק את ההצעה לצמיתות?", "מחיקה")) busy(b, async () => { const r = await q(sb.from("suggestions").delete().eq("id", b.dataset.ri).select("id")); if (!r.length) throw { message: "not_allowed" }; toast("נמחק"); route(); }); });
   $$("[data-i]").forEach(s => s.onchange = async () => { try { await q(sb.from("suggestions").update({ status: s.value }).eq("id", s.dataset.i)); toast("נשמר"); } catch (e) { toast(heErr(e), true); } }); };
 
 // משחקים. התוכן נשמר במסד (games, game_cards), ומנהל המערכת עורך אותו מהאתר

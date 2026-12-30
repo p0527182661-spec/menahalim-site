@@ -48,7 +48,7 @@ const Up = {
   // כמה מקטעים הוקלטו בסך הכול: מה שעלה, ומה שעוד במחשב
   async total(sid) { const ids = new Set(store.get("upl:" + sid, [])); [...await DB.chunks(), ...await DB.parts()].filter(c => c.sid === sid).forEach(c => ids.add(c.id)); try { (await q(sb.from("audio_chunks").select("path").eq("session_id", sid))).forEach(x => ids.add(x.path.split("/")[1].replace(".webm", ""))); } catch { } return ids.size; }
 };
-setInterval(() => Up.kick(), 4000);
+setInterval(() => VIEW || Up.kick(), 4000);
 
 const Rec = {
   on: false, sid: null, live: "off", fails: 0, cur: new Set(), text: [], level: 0, skip: 0, L: null,

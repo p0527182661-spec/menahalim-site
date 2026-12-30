@@ -144,4 +144,12 @@ q("update meetings set start_time='10:00'"); yes('upcoming heads',"select count(
 for t in('commitments','proposals','help_posts','feedback'):
     c=f"select count(*) from {t}"; eq('view inspector, '+t,vq('admin','inspector',c),plain('insp',c)); eq('view head '+t,vq('admin','head:'+G2,c),plain('h2',c))
 eq('view no writes',vq('admin','principal:'+G1,hp('admin'),False),'ERR')
+# אתר חי: הצלחות, שאלת השבוע, חדשות ומונים
+wn=lambda p:W(f"insert into wins(profile_id,body) values('{U[p]}','הצליח')")
+yes('win',wn('m1'),'m1',1); no('win as other',wn('h1'),'m1'); no('win inactive',wn('off'),'off'); yes('win seen',"select count(*) from wins",'m2',1); no('win anon',"select count(*) from wins",None,'anon'); WN=q("select id from wins limit 1")[1]
+chr_=lambda p,w:W(f"insert into win_cheers values('{WN}','{U[w]}')"); yes('cheer',chr_('m2','m2'),'m2',1); no('cheer twice',chr_('m2','m2'),'m2'); no('cheer self',chr_('m1','m1'),'m1'); no('cheer as other',chr_('m2','h1'),'m2'); no('remove other cheer',W("delete from win_cheers"),'h1'); no('delete other win',W("delete from wins"),'m2')
+qn=lambda d:W(f"insert into questions(body,starts_on) values('שאלה {d}',current_date+{d})"); yes('question by inspector',qn(0),'insp',1); yes('future question',qn(7),'admin',1); no('question by head',qn(0),'h1'); yes('future hidden',"select count(*) from questions",'m1',1); yes('staff sees future',"select count(*) from questions",'insp',2); Q0=q("select id from questions where body='שאלה 0'")[1]; Q7=q("select id from questions where body='שאלה 7'")[1]
+an=lambda p,x:W(f"insert into answers(question_id,profile_id,body) values('{x}','{U[p]}','תשובה')"); yes('answer',an('m1',Q0),'m1',1); no('answer twice',an('m1',Q0),'m1'); no('answer future',an('m1',Q7),'m1'); no('answer as other',an('m1',Q0),'m2'); no('edit other answer',W("update answers set body='x'"),'m2'); yes('edit own',W("update answers set body='x'"),'m1',1); yes('staff removes answer',W("delete from answers"),'insp',1)
+yes('news',"select count(*)>0 from app_news()",'m1','t'); no('news no names',"select count(*) from app_news() where body like '%m1%'",'m1'); no('news inactive',"select count(*) from app_news()",'off'); no('news hides heads meeting',"select count(*) from app_news() where body like '%ראשי%'",'m1'); yes('counters',"select wins from app_counters()",'m1',1); no('counters inactive',"select count(*) from app_counters()",'off'); yes('staff removes win',W("delete from wins"),'insp',1)
+eq('view no win',vq('admin','head:'+G1,wn('admin'),False),'ERR')
 print(n,'tests',fails,'failed')

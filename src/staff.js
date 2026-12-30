@@ -6,7 +6,7 @@ const poll = (f, ms) => { const t = setInterval(f, ms); const old = leave; leave
 ROUTES.board = async (v, [id], live) => {
   const { ms, m } = await pickMeeting(id); if (!live()) return;
   if (!m) { v.innerHTML = val(h`<h1>לוח מפגש חי</h1><p class="empty">עוד לא נפתח מפגש. <a href="#/meetings">לניהול המפגשים</a></p>`); return; }
-  v.innerHTML = val(h`<div class="h-row"><div><h1>לוח מפגש חי</h1><p>${meetSel(ms, m, "board")} ${stBadge("meeting", m.status)}</p></div><div class="row"><small id="upd" class="hint"></small><a class="btn main" href="#/plenary/${m.id}">מסך מליאה</a></div></div>
+  v.innerHTML = val(h`<div class="h-row"><div><h1>לוח מפגש חי</h1><p>${meetSel(ms, m, "board")} ${stBadge("meeting", m.status)}</p></div><div class="row"><small id="upd" class="hint"></small><a class="btn" href="#/welcome/${m.id}">מסך פתיחה</a><a class="btn main" href="#/plenary/${m.id}">מסך מליאה</a></div></div>
     <div class="card scroll"><table><thead><tr><th>קבוצה</th><th>מוביל</th><th>נוכחים</th><th>אתגר</th><th>שלב</th><th>הקלטה</th><th>מצב</th></tr></thead><tbody id="tb"></tbody></table></div>
     ${m.status === "open" && h`<section class="card"><h2>הודעה לכל החדרים</h2><div class="row"><button class="btn gold" data-nt="10">חוזרים למליאה בעוד 10 דקות</button><button class="btn gold" data-nt="5">בעוד 5 דקות</button><button class="btn" data-nt="0">חוזרים עכשיו</button></div><form class="row gap" id="nf"><input name="b" maxlength="200" placeholder="או הודעה אחרת" aria-label="הודעה לכל החדרים" required class="grow"><button class="btn">שליחה</button></form><div id="ns" role="status"></div></section>`}
     <section class="card" id="th"></section>`);
@@ -50,7 +50,7 @@ ROUTES.plenary = async (v, [id], live) => {
   let D = await meetingData(m), i = 0; if (!live()) return; const ag = agendaOf(m.agenda).length ? 1 : 0, n = () => D.L.length + 1 + ag; noticeBar(m.id, live);
   const draw = () => { const k0 = i - ag, x = D.L[k0], day = ag && !i;
     v.innerHTML = val(h`<div class="h-row noprint pbar"><p>${meetSel(ms, m, "plenary")}</p><div class="row"><a class="btn" href="#/report/${m.id}">דוח המפגש</a><button class="btn" data-print>הדפסת סיכום המפגש</button><button class="btn main" id="fs">מסך מלא</button></div></div>
-      <section class="proj noprint" id="pj"><header><span>${m.title}</span><span>${x ? `${k0 + 1} מתוך ${D.L.length}` : ""}</span></header>
+      <section class="proj noprint" id="pj"><header><span>${m.title}</span><span>${x ? `${k0 + 1} מתוך ${D.L.length}` : ""}</span></header>${progBar(D)}
       ${x ? h`<div class="pc"><h1>${x.g}</h1><p class="ld">${nm(x.s.leader_id)}</p>${x.ch.some(c => c.title) && h`<p class="cht">${x.ch.map(c => c.title).filter(Boolean).join(" · ")}</p>`}${x.c.length ? h`<ol>${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p class="wait">${T.statuses.plenary_card_waiting}</p>`}</div>`
         : day ? h`<div class="pc"><h1>סדר היום</h1>${agendaView(m)}</div>` : h`<div class="pc"><h1>${T.buttons.themes}</h1>${D.th.length ? h`<ol>${D.th.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p class="wait">עוד לא נבחרו קווים להצגה</p>`}</div>`}
       <footer><button class="btn gold" id="pv" ${new Raw(i ? "" : "disabled")}>הקודם</button><div class="dots">${[...Array(n()).keys()].map(k => h`<button data-k="${k}" class="${k === i ? "on" : ""} ${D.L[k - ag] && !D.L[k - ag].c.length ? "w" : ""}" aria-label="${D.L[k - ag] ? D.L[k - ag].g : k ? T.buttons.themes : "סדר היום"}"></button>`)}</div><button class="btn gold" id="nx" ${new Raw(i < n() - 1 ? "" : "disabled")}>הבא</button></footer></section>${summary(m, D)}`);
@@ -60,7 +60,7 @@ ROUTES.plenary = async (v, [id], live) => {
   const key = e => { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || $("#modal").innerHTML) return; if (["ArrowLeft", "PageDown", " "].includes(e.key)) { e.preventDefault(); go(i + 1); } if (["ArrowRight", "PageUp"].includes(e.key)) { e.preventDefault(); go(i - 1); } };
   const fsc = () => document.body.classList.toggle("full", !!document.fullscreenElement); fsc();
   addEventListener("keydown", key); document.addEventListener("fullscreenchange", fsc); leave = () => { removeEventListener("keydown", key); document.removeEventListener("fullscreenchange", fsc); };
-  draw(); poll(async () => { try { const d = await meetingData(m); if (live() && JSON.stringify(d) !== JSON.stringify(D)) { D = d; draw(); } } catch { } }, 10000);
+  draw(); celebrate(m, D); poll(async () => { try { const d = await meetingData(m); if (live() && JSON.stringify(d) !== JSON.stringify(D)) { D = d; draw(); celebrate(m, D); } } catch { } }, 10000);
 };
 const summary = (m, D) => h`<article class="sheet printonly"><h1>סיכום מפגש: ${m.title}</h1><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>${D.th.length > 0 && h`<h2>${T.buttons.themes}</h2><ol>${D.th.map(c => h`<li>${c.body}</li>`)}</ol>`}${D.L.map(x => h`<section><h2>${x.g}</h2><p>${nm(x.s.leader_id)}</p>${x.c.length ? h`<ol>${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>לא אושרו מסקנות.</p>`}</section>`)}</article>`;
 

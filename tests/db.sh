@@ -1,0 +1,8 @@
+#!/bin/sh
+# מאגר בדיקות מקומי
+P="psql -h /tmp/pg -p 5544 -U postgres -v ON_ERROR_STOP=1 -q"; D=${DB:-e2e}
+$P -c "drop database if exists $D with (force)" -c "create database $D encoding utf8 template template0" 2>/dev/null
+sed '/^create role/d' "$(dirname $0)/stub.sql" | $P -d $D
+$P -d $D -f "$(dirname $0)/../supabase/migrations/0001_tables_permissions_content.sql" -f "$(dirname $0)/../supabase/migrations/0003_groups_import_setup.sql"
+$P -d $D -c "create function public.test_claims() returns void language sql as \$\$ select set_config('request.jwt.claim.sub', coalesce(current_setting('request.jwt.claims',true)::json->>'sub',''), true) \$\$; grant execute on function public.test_claims() to anon,authenticated;"
+$P -d $D -c "insert into app.setup values (encode(sha256('$1'::bytea),'hex'), now()+interval '1 day')"

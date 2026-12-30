@@ -1,0 +1,184 @@
+// חדר הקבוצה. המצב נשמר גם במחשב, והשינויים עומדים בתור עד שהם נשמרים במסד
+const stagesOf = m => (m.stages && m.stages.length === 5 ? m.stages : SET.stages_default) || T.stages;
+class Queue {
+  constructor(key, onchange) { this.key = key; this.ops = store.get(key, []); this.on = onchange; this.state = "ok"; this.busy = false; this.dead = false; this.t = setInterval(() => this.flush(), 5000); this.f = () => this.flush(); addEventListener("online", this.f); }
+  stop() { this.dead = true; clearInterval(this.t); removeEventListener("online", this.f); }
+  save() { this.full = !store.set(this.key, this.ops); }
+  add(op) {
+    const last = this.ops.findIndex((o, i) => !(this.busy && i === 0) && o.k === "upd" && op.k === "upd" && o.t === op.t && o.id === op.id);
+    if (last >= 0 && last === this.ops.length - 1) Object.assign(this.ops[last].v, op.v); else this.ops.push(op);
+    this.save(); this.flush();
+  }
+  set(s) { this.state = this.full ? "full" : s; this.on(this.state); }
+  async run(o) {
+    const u = async p => { const { data, error } = await p; if (error) throw error; if (!data.length) throw { code: "42501", message: "no rows" }; };
+    if (o.k === "ins") { const { error } = await sb.from(o.t).insert(o.v); if (error && error.code !== "23505") throw error; }
+    else if (o.k === "upd") await u(sb.from(o.t).update(o.v).eq("id", o.id).select("id"));
+    else if (o.k === "del") { const { error } = await sb.from(o.t).delete().eq("id", o.id); if (error) throw error; }
+    else if (o.k === "att") { const { error } = await sb.from("attendance").insert(o.v); if (error && error.code === "23505") await u(sb.from("attendance").update({ present: o.v.present }).eq("session_id", o.v.session_id).eq("profile_id", o.v.profile_id).select("id")); else if (error) throw error; }
+    else if (o.k === "rpc") { try { await rpc(o.n, o.a); } catch (e) { if (/illegal_session_transition/.test(e.message || "")) { const s = await q(sb.from("sessions").select("status").eq("id", o.a.p_session).single()); if (s.status === o.want) return; } throw e; } }
+  }
+  async flush() {
+    if (this.busy || this.dead) return; if (!this.ops.length) return this.set("ok");
+    this.busy = true; this.set("saving"); let failed = null;
+    while (this.ops.length && !this.dead) {
+      try { await this.run(this.ops[0]); }
+      catch (e) { if (isNet(e) || e.status >= 500 || /^5\d\d/.test(e.code || "")) { this.busy = false; return this.set("offline"); } console.error("op", this.ops[0], e); failed = e; }
+      this.ops.shift(); this.save();
+    }
+    this.busy = false; this.set("ok"); if (failed) { toast(heErr(failed), true); if (this.onfail) this.onfail(); }
+  }
+}
+ROUTES.room = async (v, [sid], live) => {
+  const lk = "room:" + sid, NET = { ok: "נשמר", saving: "שומר...", offline: "אין חיבור. השינויים ממתינים במחשב", full: "אין מקום לשמור במחשב. אל תסגרו את הדף" };
+  let R = null, tick, beeped = null, pick = null;
+  const Q = new Queue("q:" + sid, s => { const e = $("#sv"); if (e) { e.textContent = NET[s]; e.className = "sv s-" + s; } });
+  Q.onfail = () => load().then(draw).catch(() => { });
+  const warn = e => { if (Q.ops.length) { e.preventDefault(); e.returnValue = ""; } };
+  addEventListener("beforeunload", warn); leave = () => { Q.stop(); clearInterval(tick); removeEventListener("beforeunload", warn); keep(); };
+  const keep = () => R && store.set(lk, R);
+  async function load() {
+    const s = await q(sb.from("sessions").select("*").eq("id", sid).maybeSingle()); if (!s) { R = null; return; }
+    const m = await q(sb.from("meetings").select("*").eq("id", s.meeting_id).maybeSingle());
+    const g = ME.groups.find(x => x.id === s.group_id) || {};
+    if (!m || m.status !== "open" || s.leader_id !== ME.id) { R = { s, m, g }; return; }
+    const by = t => q(sb.from(t).select("*").eq("session_id", sid));
+    const [att, ch, notes, con, mem, past, bank] = await Promise.all([by("attendance"), by("challenges"), by("notes"), by("conclusions"), q(sb.from("group_members").select("profile_id").eq("group_id", s.group_id).is("valid_to", null)), rpc("app_past_presenters", { p_session: sid }), q(sb.from("bank_items").select("id,domain,body,used_count").eq("status", "active").order("domain"))]);
+    R = { s, m, g, att, ch: ch.sort((a, b) => a.position - b.position), notes, con: con.sort((a, b) => a.position - b.position), mem: mem.map(x => x.profile_id), past, bank, prev: await previous(s, m), pickAt: R && R.pickAt };
+    keep();
+  }
+  async function previous(s, m) {
+    const ms = await q(sb.from("meetings").select("id,title,meeting_date").eq("audience", m.audience).eq("kind", "regular").neq("id", m.id).lte("meeting_date", m.meeting_date).neq("status", "draft").order("meeting_date", { ascending: false }).limit(6));
+    if (!ms.length) return null;
+    const ss = await q(sb.from("sessions").select("id,meeting_id").eq("group_id", s.group_id).eq("status", "done").in("meeting_id", ms.map(x => x.id)));
+    const hit = ms.map(x => ({ x, s: ss.find(y => y.meeting_id === x.id) })).find(o => o.s); if (!hit) return null;
+    const [c, ch] = await Promise.all([q(sb.from("conclusions").select("body,position").eq("session_id", hit.s.id).eq("status", "approved").order("position")), q(sb.from("challenges").select("title,takeaway,presenter_id,position").eq("session_id", hit.s.id).order("position"))]);
+    return { m: hit.x, c, ch: ch.filter(x => x.takeaway) };
+  }
+  R = store.get(lk, null);
+  if (Q.ops.length) await Q.flush();
+  try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
+  if (!live()) { Q.stop(); return; }
+  const cur = () => R.ch.find(c => c.id === R.s.current_challenge_id);
+  const upS = x => { Object.assign(R.s, x); Q.add({ k: "upd", t: "sessions", id: sid, v: x }); };
+  const upC = (c, x) => { Object.assign(c, x); keep(); Q.add({ k: "upd", t: "challenges", id: c.id, v: x }); };
+  const deb = (f, ms = 600) => { let t, last; const g = (...a) => { last = a; clearTimeout(t); t = setTimeout(() => { t = null; f(...last); }, ms); }; g.now = () => { if (t) { clearTimeout(t); t = null; f(...last); } }; pend.push(g); return g; };
+  let pend = []; const flushPend = () => { pend.forEach(g => g.now()); };
+  const people = () => [...new Set([...R.mem, ...R.att.filter(a => a.profile_id).map(a => a.profile_id)])].sort((a, b) => nm(a).localeCompare(nm(b), "he"));
+  const present = () => R.att.filter(a => a.present);
+  function draw() {
+    flushPend(); pend = []; keep(); clearInterval(tick);
+    if (!R || !R.s) { v.innerHTML = '<p class="empty">הדיון לא נמצא.</p>'; return; }
+    if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${R.s.leader_id !== ME.id ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
+    const st = R.s.status;
+    v.innerHTML = val(h`<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${stBadge("session", st)}</div></div>
+      <div id="att"></div><div id="body"></div>`);
+    attendance(st === "pending"); ({ pending, active, concluding, done })[st]();
+  }
+  function attendance(open) {
+    const box = $("#att"), was = $("details", box); const o = was ? was.open : open;
+    const find = id => R.att.find(a => a.profile_id === id);
+    box.innerHTML = val(h`<details class="card" ${new Raw(o ? "open" : "")}><summary><b>נוכחות</b> <span class="cnt">${present().length} נוכחים מתוך ${people().length} חברי הקבוצה</span></summary>
+      ${!R.mem.length && h`<p class="note">עוד לא שויכו מנהלים לקבוצה הזו. אפשר להוסיף אורחים בשם חופשי.</p>`}
+      <ul class="att">${people().map(id => { const a = find(id); return h`<li><span><b>${nm(id)}</b><small>${P[id]?.institution}</small></span><span class="seg" role="group" aria-label="נוכחות של ${nm(id)}"><button data-p="${id}" data-v="1" aria-pressed="${!!(a && a.present)}">נוכח</button><button data-p="${id}" data-v="0" aria-pressed="${!!(a && !a.present)}">נעדר</button></span></li>`; })}
+      ${R.att.filter(a => a.guest_name).map(a => h`<li><span><b>${a.guest_name}</b><small>אורח</small></span><button class="btn sm" data-dg="${a.id}">הסרה</button></li>`)}</ul>
+      <form class="row" id="gf"><button type="button" class="btn sm" id="all">סימון כל מי שלא סומן כנוכח</button><input name="g" placeholder="שם של אורח" maxlength="60" aria-label="שם של אורח"><button class="btn sm">הוספת אורח</button></form></details>`);
+    const mark = (id, p) => { const a = find(id); if (a) { if (a.present === p) return; a.present = p; } else R.att.push({ id: uid(), session_id: sid, profile_id: id, present: p }); Q.add({ k: "att", v: { session_id: sid, profile_id: id, present: p } }); };
+    $$("[data-p]", box).forEach(b => b.onclick = () => { const { p, v: x } = b.dataset; mark(p, x === "1"); keep(); attendance(); $(`[data-p="${p}"][data-v="${x}"]`, box).focus(); refreshPeople(); });
+    $("#all", box).onclick = () => { people().filter(id => !find(id)).forEach(id => mark(id, true)); keep(); attendance(); refreshPeople(); };
+    $("#gf", box).onsubmit = e => { e.preventDefault(); const n = e.target.g.value.trim(); if (!n) return; const a = { id: uid(), session_id: sid, guest_name: n, present: true }; R.att.push(a); Q.add({ k: "ins", t: "attendance", v: { ...a } }); keep(); attendance(); };
+    $$("[data-dg]", box).forEach(b => b.onclick = () => { R.att = R.att.filter(a => a.id !== b.dataset.dg); Q.add({ k: "del", t: "attendance", id: b.dataset.dg }); keep(); attendance(); });
+  }
+  let refreshPeople = () => { };
+  function pending() {
+    refreshPeople = () => { }; const p = R.prev;
+    $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => h`<li>${c.body}</li>`)}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
+      <section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p><button class="btn gold big" id="go">מתחילים את הדיון</button></section>`);
+    $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
+  }
+  function timer(from, minutes, key) {
+    const el = $("#clock"); if (!el) return; const t0 = Date.parse(from), tot = minutes * 60;
+    const f = () => { const left = Math.round(tot - (Date.now() - t0) / 1000), a = Math.abs(left); el.textContent = (left < 0 ? "+" : "") + Math.floor(a / 60) + ":" + String(a % 60).padStart(2, "0"); el.classList.toggle("over", left < 0); $("#clockl").textContent = left < 0 ? "מעבר לזמן" : "נותרו"; if (left <= 0 && left > -5 && beeped !== key) { beeped = key; beep(); } };
+    f(); tick = setInterval(f, 500);
+  }
+  const bar = n => h`<ol class="stages">${stagesOf(R.m).map((s, i) => h`<li class="${i + 1 === n ? "on" : i + 1 < n ? "past" : ""}" ${new Raw(i + 1 === n ? 'aria-current="step"' : "")}><b>${i + 1}</b>${s.name}</li>`)}</ol>`;
+  const clock = () => h`<div class="clock"><small id="clockl">נותרו</small><span id="clock" dir="ltr">0:00</span></div>`;
+  function active() {
+    const c = cur(); if (!c || R.s.current_stage == null) return choose();
+    const n = R.s.current_stage, S = stagesOf(R.m), s = S[n - 1], no = c.position;
+    $("#body").innerHTML = val(h`<section class="card stage">${bar(n)}<div class="sh"><div><p class="eyebrow">אתגר ${no}${c.title && ": " + c.title}</p><h2>שלב ${n}: ${s.name}</h2><p class="instr">${s.instruction}</p></div>${clock()}</div>
+      <div id="sb"></div>
+      <div class="notes"><label>הערת מנחה<textarea id="nt" rows="2" maxlength="1500" placeholder="${T.texts.free_text_hint}"></textarea></label><button class="btn sm" id="na">שמירת ההערה</button><ul>${R.notes.filter(x => x.challenge_id === c.id).map(x => h`<li><small>${new Date(x.created_at).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })} · ${S[(x.stage || 1) - 1].name}</small> ${x.body} <button class="lnk" data-dn="${x.id}" aria-label="מחיקת ההערה">מחיקה</button></li>`)}</ul></div>
+      <div class="row end">${n > 1 && h`<button class="btn" id="bk">חזרה לשלב הקודם</button>`}${n < 5 ? h`<button class="btn main big" id="nx">${T.buttons.next_stage}</button>` : h`<button class="btn" id="an">${T.buttons.another_challenge}</button><button class="btn main big" id="en">${T.buttons.end_session}</button>`}</div></section>`);
+    const box = $("#sb"); refreshPeople = () => { };
+    if (n === 2) {
+      const f = () => { const ps = present().filter(a => a.profile_id).map(a => a.profile_id), t = id => R.past.find(x => x.profile_id === id)?.times || 0; if (c.presenter_id && !ps.includes(c.presenter_id)) ps.push(c.presenter_id);
+        $("#pr").innerHTML = val(h`<option value="">בוחרים מציג</option>${ps.sort((a, b) => t(a) - t(b)).map(id => h`<option value="${id}" ${new Raw(id === c.presenter_id ? "selected" : "")}>${nm(id)}${t(id) ? ` (כבר הציג ${t(id) === 1 ? "פעם אחת" : t(id) + " פעמים"})` : ""}</option>`)}`); };
+      box.innerHTML = val(h`<div class="grid2"><label>מי מציג?<select id="pr"></select></label><label>כותרת האתגר<input id="ti" maxlength="120" value="${c.title}" placeholder="${T.texts.free_text_hint}"></label></div>`); f(); refreshPeople = f;
+      $("#pr").onchange = e => upC(c, { presenter_id: e.target.value || null }); const d = deb(() => { const t = $("#ti"); if (t || d.v != null) upC(c, { title: (t ? t.value : d.v).trim() }); }); $("#ti").oninput = e => { d.v = e.target.value; d(); };
+    }
+    if (n === 4) {
+      const f = () => { box.innerHTML = val(h`<ul class="spoke">${present().filter(a => a.profile_id && a.profile_id !== c.presenter_id).map(a => h`<li><button data-sp="${a.profile_id}" aria-pressed="${(c.spoken_ids || []).includes(a.profile_id)}">${nm(a.profile_id)}</button></li>`)}</ul><p class="hint">לוחצים על שם אחרי שדיבר.</p>`);
+        $$("[data-sp]", box).forEach(b => b.onclick = () => { const id = b.dataset.sp, L = c.spoken_ids || []; upC(c, { spoken_ids: L.includes(id) ? L.filter(x => x !== id) : [...L, id] }); f(); $(`[data-sp="${id}"]`, box).focus(); }); }; f(); refreshPeople = f;
+    }
+    if (n === 5) { box.innerHTML = val(h`<label>${T.texts.takeaway_label}<textarea id="tk" rows="3" maxlength="1500" placeholder="${T.texts.free_text_hint}">${c.takeaway}</textarea></label>`); let x = c.takeaway; const d = deb(() => upC(c, { takeaway: x.trim() })); $("#tk").oninput = e => { x = e.target.value; d(); }; }
+    const note = () => { const t = $("#nt"); const b = t && t.value.trim(); if (!b) return false; const x = { id: uid(), session_id: sid, challenge_id: c.id, stage: n, body: b, created_at: new Date().toISOString() }; R.notes.push(x); Q.add({ k: "ins", t: "notes", v: { ...x } }); return true; };
+    $("#na").onclick = () => { if (note()) active2(); };
+    $$("[data-dn]").forEach(b => b.onclick = () => { R.notes = R.notes.filter(x => x.id !== b.dataset.dn); Q.add({ k: "del", t: "notes", id: b.dataset.dn }); active2(); });
+    const go = k => { note(); flushPend(); const t = { ...c.stage_times }; if (!t[k]) t[k] = new Date().toISOString(); upC(c, { stage_times: t }); upS({ current_stage: k }); draw(); scrollTo(0, 0); };
+    if ($("#nx")) $("#nx").onclick = () => go(n + 1); if ($("#bk")) $("#bk").onclick = () => go(n - 1);
+    if ($("#an")) $("#an").onclick = () => { note(); flushPend(); R.pickAt = new Date().toISOString(); upS({ current_stage: null }); draw(); scrollTo(0, 0); };
+    if ($("#en")) $("#en").onclick = async () => { if (!await ask("לסיים את הדיון ולעבור לכתיבת המסקנות?", T.buttons.end_session)) return; note(); flushPend(); finish(); };
+    timer(c.stage_times[n] || new Date().toISOString(), s.minutes, c.id + n);
+    function active2() { flushPend(); pend = []; clearInterval(tick); keep(); active(); }
+  }
+  function finish() { R.s.status = "concluding"; Q.add({ k: "rpc", n: "app_end_session", a: { p_session: sid, p_chunks: null }, want: "concluding" }); draw(); scrollTo(0, 0); }
+  function choose() {
+    refreshPeople = () => { }; if (!R.pickAt) R.pickAt = new Date().toISOString(); const S = stagesOf(R.m); pick = null;
+    const src = [["desk", "אתגר שאחד המנהלים מביא מהמוסד שלו"], ["bank", "נקודה מוכנה, לפי תחומים"], ["topic", R.m.topic || "למפגש הזה לא הוגדר נושא"]];
+    $("#body").innerHTML = val(h`<section class="card stage">${bar(1)}<div class="sh"><div><p class="eyebrow">אתגר ${R.ch.length + 1}</p><h2>שלב 1: ${S[0].name}</h2><p class="instr">${S[0].instruction}</p></div>${clock()}</div>
+      <div class="src">${src.map(([k, d]) => h`<button data-s="${k}" aria-pressed="false" ${new Raw((k === "topic" && !R.m.topic) || (k === "bank" && !R.bank.length) ? "disabled" : "")}><b>${T.challenge_sources[k]}</b><span>${k === "bank" && !R.bank.length ? "עוד לא אושרו נקודות במרחב הבחירה" : d}</span></button>`)}</div><div id="bk"></div>
+      ${R.past.length > 0 && h`<p class="hint">כבר הציגו במפגשים קודמים: ${R.past.map(x => nm(x.profile_id)).filter(Boolean).join(", ")}. כדאי שכולם יגיעו להציג.</p>`}
+      <div class="row end">${R.ch.length > 0 && h`<button class="btn" id="en">${T.buttons.end_session}</button>`}<button class="btn main big" id="nx" disabled>${T.buttons.next_stage}</button></div></section>`);
+    const ready = () => $("#nx").disabled = !pick || (pick.source === "bank" && !pick.item);
+    $$("[data-s]").forEach(b => b.onclick = () => { pick = { source: b.dataset.s }; $$("[data-s]").forEach(x => x.setAttribute("aria-pressed", x === b)); bank(); ready(); });
+    function bank() {
+      const box = $("#bk"); if (pick.source !== "bank") { box.innerHTML = ""; return; }
+      const doms = [...new Set(R.bank.map(x => x.domain))]; if (!pick.dom) pick.dom = doms[0];
+      box.innerHTML = val(h`<div class="tabs">${doms.map(d => h`<button data-d="${d}" aria-pressed="${d === pick.dom}">${d}</button>`)}</div><ul class="bank">${R.bank.filter(x => x.domain === pick.dom).map(x => h`<li><button data-i="${x.id}" aria-pressed="${pick.item === x.id}">${x.body}</button></li>`)}</ul>`);
+      $$("[data-d]", box).forEach(b => b.onclick = () => { pick.dom = b.dataset.d; bank(); }); $$("[data-i]", box).forEach(b => b.onclick = () => { pick.item = b.dataset.i; bank(); ready(); });
+    }
+    $("#nx").onclick = () => { const it = pick.item && R.bank.find(x => x.id === pick.item), now = new Date().toISOString();
+      const c = { id: uid(), session_id: sid, position: Math.max(0, ...R.ch.map(x => x.position)) + 1, source: pick.source, bank_item_id: pick.source === "bank" ? it.id : null, title: (it ? it.body : pick.source === "topic" ? R.m.topic : "").slice(0, 120), stage_times: { 1: R.pickAt, 2: now } };
+      R.ch.push({ ...c, presenter_id: null, spoken_ids: [], takeaway: "" }); Q.add({ k: "ins", t: "challenges", v: c }); R.pickAt = null; upS({ current_challenge_id: c.id, current_stage: 2 }); draw(); scrollTo(0, 0); };
+    if ($("#en")) $("#en").onclick = async () => { if (await ask("לסיים את הדיון ולעבור לכתיבת המסקנות?", T.buttons.end_session)) finish(); };
+    timer(R.pickAt, S[0].minutes, "p" + R.ch.length);
+  }
+  function concluding(focus) {
+    refreshPeople = () => { }; if (!R.con.length) R.con = [1, 2, 3].map(p => ({ id: uid(), position: p, body: "", nw: true }));
+    const tk = R.ch.filter(c => c.takeaway);
+    $("#body").innerHTML = val(h`<section class="card"><h2>מסקנות הקבוצה</h2><p class="instr">${T.texts.conclusions_recommended}. כל מסקנה במשפט אחד, שמנהל אחר יכול לפעול לפיו. ${T.texts.free_text_hint}</p>
+      <ol class="edit">${R.con.map((c, i) => h`<li><textarea data-c="${c.id}" rows="2" maxlength="400" aria-label="מסקנה ${i + 1}">${c.body}</textarea><span class="mv"><button class="btn sm" data-up="${i}" aria-label="העלאה" ${new Raw(i ? "" : "disabled")}>▲</button><button class="btn sm" data-dw="${i}" aria-label="הורדה" ${new Raw(i < R.con.length - 1 ? "" : "disabled")}>▼</button><button class="btn sm" data-rm="${i}">מחיקה</button></span></li>`)}</ol>
+      ${R.con.length < 5 && h`<button class="btn sm" id="ad">הוספת מסקנה</button>`}
+      ${tk.length > 0 && h`<div class="help"><h3>מה המציגים לקחו בדיון הזה</h3><ul>${tk.map((c, i) => h`<li>${c.takeaway} <button class="lnk" data-tk="${c.id}">הוספה כמסקנה</button></li>`)}</ul></div>`}
+      <div class="row end"><button class="btn gold big" id="ok">${T.buttons.approve}</button></div></section>`);
+    const sync = c => { const b = c.body.trim(); if (c.nw && b) { c.nw = false; Q.add({ k: "ins", t: "conclusions", v: { id: c.id, session_id: sid, position: c.position, body: b } }); } else if (!c.nw && b) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { body: b, position: c.position } }); else if (!c.nw) { c.nw = true; Q.add({ k: "del", t: "conclusions", id: c.id }); const n = uid(), el = $(`[data-c="${c.id}"]`); c.id = n; if (el) el.dataset.c = n; } keep(); };
+    const re = f => { flushPend(); pend = []; R.con.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; if (!c.nw) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } }); keep(); concluding(f); };
+    $$("textarea[data-c]").forEach((t, i) => { const c = R.con[i], d = deb(() => sync(c)); t.oninput = () => { c.body = t.value; keep(); d(); }; });
+    const sw = (i, j) => { flushPend(); [R.con[i], R.con[j]] = [R.con[j], R.con[i]]; re(j); };
+    $$("[data-up]").forEach(b => b.onclick = () => sw(+b.dataset.up, +b.dataset.up - 1)); $$("[data-dw]").forEach(b => b.onclick = () => sw(+b.dataset.dw, +b.dataset.dw + 1));
+    $$("[data-rm]").forEach(b => b.onclick = async () => { const c = R.con[+b.dataset.rm]; if (c.body.trim() && !await ask("למחוק את המסקנה?", "מחיקה")) return; flushPend(); R.con = R.con.filter(x => x !== c); if (!c.nw) Q.add({ k: "del", t: "conclusions", id: c.id }); re(); });
+    if ($("#ad")) $("#ad").onclick = () => { flushPend(); R.con.push({ id: uid(), position: R.con.length + 1, body: "", nw: true }); re(R.con.length - 1); };
+    $$("[data-tk]").forEach(b => b.onclick = () => { flushPend(); const x = R.ch.find(c => c.id === b.dataset.tk); let e = R.con.find(c => !c.body.trim()); if (!e) { if (R.con.length >= 5) return toast("אפשר עד 5 מסקנות", true); e = { id: uid(), position: R.con.length + 1, nw: true }; R.con.push(e); } e.body = x.takeaway.slice(0, 400); sync(e); re(); });
+    if (focus != null) { const t = $$("textarea[data-c]")[focus]; if (t) t.focus(); }
+    $("#ok").onclick = async () => { flushPend(); const full = R.con.filter(c => c.body.trim()); if (!full.length) return toast("כתבו לפחות מסקנה אחת", true);
+      if (!await ask(full.length < 3 ? `נכתבו ${full.length === 1 ? "מסקנה אחת" : "2 מסקנות"}. ${T.texts.conclusions_recommended}. לשלוח בכל זאת?` : "לאשר ולשלוח את המסקנות למליאה?", "אישור ושליחה")) return;
+      R.con = full; full.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } c.status = "approved"; }); R.s.status = "done"; Q.add({ k: "rpc", n: "app_approve_conclusions", a: { p_session: sid }, want: "done" }); draw(); scrollTo(0, 0); };
+  }
+  function done() {
+    refreshPeople = () => { };
+    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => h`<li>${c.body}</li>`)}</ol><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end"><button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    $("#ro").onclick = async () => { if (!await ask("לפתוח את המסקנות לתיקון? הן יוסרו מהמליאה עד לאישור חוזר.", T.buttons.reopen)) return; R.s.status = "concluding"; R.con.forEach(c => c.status = "draft"); Q.add({ k: "rpc", n: "app_reopen_conclusions", a: { p_session: sid }, want: "concluding" }); draw(); };
+  }
+  draw(); Q.flush();
+};

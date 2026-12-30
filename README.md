@@ -10,4 +10,5 @@
 - `supabase/functions/discussion-ai` מפתח זמני לתמלול, תמלול מהגיבוי, סיכומים, קווים משותפים ומחיקת הקול. המפתחות SONIOX_API_KEY ו-ANTHROPIC_API_KEY נמצאים רק ב-Edge Functions Secrets.
 - בדיקת ההקלטה: `tests/e2e_record.py`, עם הפונקציה האמיתית ושירותים מדומים.
 - בדיקות: `tests/e2e.py` מפגש שלם מול Postgres ו-PostgREST מקומיים, `tests/permissions.py` הרשאות.
+- `src/game.js` המשחקים: הפעלה על מסך, קלפים להדפסה, דף למנחה ועריכה בידי מנהל המערכת. התוכן בטבלאות games ו-game_cards, והנוסח המקורי מהמדריך נשמר גם ב-`src/texts.json`. בדיקה: `tests/e2e_game.py`.
 - אין לשמור במאגר הקוד שמות, טלפונים, קודים או מפתחות. בבדיקות רק נתונים מומצאים.

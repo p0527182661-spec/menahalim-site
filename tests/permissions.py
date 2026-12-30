@@ -95,4 +95,7 @@ yes('not overdue',"select app_close_overdue_meetings()",None,0,'service_role'); 
 no('after close edit',f"select 1 from app_reopen_conclusions('{S1}')",'h1'); no('after close attendance',W("update attendance set present=true"),'h1')
 no('insp reopens',f"update meetings set status='open' where id='{M}'",'insp'); yes('admin reopens',W(f"update meetings set status='open' where id='{M}'"),'admin',1); yes('stays open',"select app_close_overdue_meetings()",None,0,'service_role'); yes('fix after reopen',f"select 1 from app_reopen_conclusions('{S1}')",'h1')
 no('settings by head',W("update settings set value='1'"),'h1'); yes('settings read',"select count(*) from settings",'h1',3)
+yes('game read',"select count(*) from game_cards",'m1',10); no('game anon',"select count(*) from game_cards",None,'anon')
+for r in('m1','h1','insp'): no('game edit '+r,W("update game_cards set front='x'"),r); no('game add '+r,W("insert into games(slug,name) values('z','z')"),r); no('card delete '+r,W("delete from game_cards"),r)
+yes('game edit admin',W("update game_cards set front=front where position=1"),'admin',1); no('game inactive user',"select count(*) from game_cards",'off')
 print(n,'tests',fails,'failed')

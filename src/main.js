@@ -60,7 +60,7 @@ function codeBox(list, after) {
   $$("[data-k8]", m.el).forEach(b => b.onclick = () => copy(list[b.dataset.k8].code));
   $$("[data-c]", m.el).forEach(b => b.onclick = () => copy(line(list[b.dataset.c])));
 }
-const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
+const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], ["games", "משחקים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
 function shell() {
   $("#app").innerHTML = val(h`<header class="top"><div class="wrap"><a class="brand" href="#/"><span class="lg"><img src="logo.webp" alt=""></span><span><b>${T.site.name}</b><small>${T.site.tagline}</small></span></a>
     <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span><button class="btn sm ghost" id="sug">${T.buttons.suggest}</button><button class="btn sm ghost" id="out">יציאה</button></div></div>
@@ -99,7 +99,7 @@ ROUTES[""] = async (v, a, live) => {
     ${open.filter(m => isStaff() || !mine.some(x => x.m.id === m.id)).map(m => h`<section class="card"><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}</p>${isStaff() && h`<div class="row"><a class="btn main" href="#/board/${m.id}">לוח מפגש חי</a><a class="btn" href="#/plenary/${m.id}">מסך מליאה</a></div>`}</section>`)}
     ${next && h`<section class="card"><p class="eyebrow">המפגש הקרוב</p><h2>${meetTitle(next)}</h2><p>${fmtDate(next.meeting_date)}${next.place && " · " + next.place} · ${stBadge("meeting", next.status)}</p><a class="btn main" href="#/meetings/${next.id}">לפרטים ולפתיחה</a></section>`}
     ${!open.length && !next && h`<section class="card"><h2>אין מפגש פתוח כרגע</h2><p>${isStaff() ? "אפשר ליצור מפגש חדש במסך ניהול מפגשים." : "כשהמפגש ייפתח, חדר הקבוצה יופיע כאן."}</p>${isStaff() && h`<a class="btn main" href="#/meetings/new">מפגש חדש</a>`}</section>`}
-    <div class="tiles"><a class="card" href="#/past"><h3>מפגשים קודמים</h3><p>מסקנות הקבוצות, לפי מפגש ולפי קבוצה</p></a>${(isStaff() || ME.head) && h`<a class="card" href="#/bank"><h3>מרחב הבחירה</h3><p>נקודות לשיח, לפי תחומים</p></a><a class="card" href="#/guide"><h3>דף הדרכה לראש ח'</h3><p>כל המהלך בעמוד אחד, להדפסה</p></a>`}</div>`);
+    <div class="tiles"><a class="card" href="#/past"><h3>מפגשים קודמים</h3><p>מסקנות הקבוצות, לפי מפגש ולפי קבוצה</p></a><a class="card" href="#/games"><h3>משחקים</h3><p>הפעלה על מסך אחד, קלפים להדפסה ודף למנחה</p></a>${(isStaff() || ME.head) && h`<a class="card" href="#/bank"><h3>מרחב הבחירה</h3><p>נקודות לשיח, לפי תחומים</p></a><a class="card" href="#/guide"><h3>דף הדרכה לראש ח'</h3><p>כל המהלך בעמוד אחד, להדפסה</p></a>`}</div>`);
 };
 ROUTES.guide = async v => { v.innerHTML = val(h`<article class="card sheet"><h1>דף הדרכה לראש ח'</h1><ol class="guide">
   <li><b>נכנסים:</b> טלפון וקוד אישי, ואז "כניסה לחדר הקבוצה". מומלץ מחשב נייד בדפדפן Chrome או Edge, מחובר לחשמל.</li>

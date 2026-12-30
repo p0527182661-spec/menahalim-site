@@ -2,7 +2,7 @@
 import json, pathlib, re, shutil
 root = pathlib.Path(__file__).parent; src, live = root/"src", root/"dist"/"live"
 shutil.rmtree(live, ignore_errors=True); (live/"fonts").mkdir(parents=True)
-js = [src/f for f in ("util.js", "xlsx-read.js", "main.js", "record.js", "room.js", "staff.js", "admin.js")]
+js = [src/f for f in ("util.js", "xlsx-read.js", "main.js", "record.js", "room.js", "staff.js", "game.js", "admin.js")]
 # ביטוי רגולרי עם lookbehind מפיל אייפונים ישנים
 for p in js:
     if re.search(r"\(\?<[=!]", p.read_text("utf-8")): raise SystemExit("lookbehind: " + p.name)

@@ -150,3 +150,7 @@ h1{font-weight:700}h2,h3{font-weight:600}
 @media(min-width:721px){.top:has(.cred) .brand{padding-inline-start:206px}.top:has(.cred) .brand .lg{top:0;padding:4px 8px 6px;border-radius:0 0 14px 14px;box-shadow:0 4px 14px #0004}.top:has(.cred) .brand img,.p-home .top:has(.cred) .brand img{height:116px}}
 @media(max-width:480px){.top .bar{gap:.45rem;padding-inline:.6rem}.top .brand{gap:.5rem;min-width:0}.brand b{font-size:1.15rem}.top .bar .btn{padding-inline:.6rem;font-size:.9rem}}
 @media(min-width:721px){.top:has(.cred) .brand{padding-inline-start:218px}.top:has(.cred) .brand .lg{padding:3px 8px 5px;border-radius:0 0 10px 10px;box-shadow:none}.top:has(.cred) .brand img,.p-home .top:has(.cred) .brand img{height:106px;width:180px;max-width:none;object-fit:fill}}
+.homeg,.homeg:has(.cdn){grid-template-columns:minmax(0,660px) minmax(0,1fr)}.homeg>.hc:only-child{grid-column:auto}.hc{display:flex;flex-direction:column;gap:.7rem;min-width:0}.hc>*{margin:0}.hc>.card:last-child{flex:1}.hc #pls:empty{display:none}.hc .fbk h2,.hc .thx h2,.hc .since h2{font-size:1.2rem}.homeg .cdn .row{gap:.5rem}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem;align-items:start}.duo>*{margin:0;min-width:0}.duo:empty{display:none}
+.grow2>:only-child{grid-column:auto}.grow2 .news span{line-height:1.35}
+@media(max-width:900px){.homeg,.homeg:has(.cdn),.duo{grid-template-columns:minmax(0,1fr)}}

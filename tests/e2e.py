@@ -16,10 +16,10 @@ try:
     def login(ph,cd,**k):
         c,g=new(**k); g.goto(B); g.fill('[name=phone]',ph); g.fill('[name=code]',cd); g.click('button'); g.wait_for_selector('.top'); return c,g
     ca,a=new(); a.goto(B+'#setup='+TOK); a.fill('[name=first_name]','מנהל'); a.fill('[name=last_name]','ניסיון'); a.fill('[name=phone]','050-0000001'); a.click('button')
-    a.wait_for_selector('td.code'); code=a.inner_text('td.code'); ok('setup code 8 digits',bool(re.fullmatch(r'\d{8}',code))); a.click('[data-x]'); a.wait_for_selector('.login'); 
+    a.wait_for_selector('td.code'); code=a.inner_text('td.code'); ca.grant_permissions(['clipboard-read','clipboard-write']); a.click('[data-k8]'); a.wait_for_timeout(300); ok('copy code only',a.evaluate('navigator.clipboard.readText()')==code); a.screenshot(path=SH+'/code.png'); ok('setup code 8 digits',bool(re.fullmatch(r'\d{8}',code))); a.click('[data-x]'); a.wait_for_selector('.login'); 
     c2,x=new(); x.goto(B+'#setup='+TOK); x.fill('[name=first_name]','א'); x.fill('[name=last_name]','ב'); x.fill('[name=phone]','0500000009'); x.click('button'); x.wait_for_selector('#toast.bad'); ok('setup link single use','נוצל' in x.inner_text('#toast')); c2.close()
     a.fill('[name=phone]','0500000001'); a.fill('[name=code]','11111111'); a.click('button'); a.wait_for_function("document.querySelector('#le').textContent"); ok('wrong code message','אינם נכונים' in a.inner_text('#le')); a.screenshot(path=SH+'/login.png')
-    a.fill('[name=code]',code); a.click('button'); a.wait_for_selector('.top'); ok('login',True)
+    a.fill('[name=code]','שלום מנהל ניסיון, טלפון: 0500000001 קוד אישי: '+code); a.click('button'); a.wait_for_selector('.top'); ok('login with whole pasted message',True)
     # ייבוא
     rows=['תואר,שם פרטי,שם משפחה,מוסד,יישוב,טלפון,מייל,קבוצה,ראש ח\'']+[f'הרב,מנהל{i},משפחה{i},מוסד {i},עיר,50111{i:04d},,קבוצה {1+i%2},{"כן" if i<2 else "לא"}' for i in range(8)]
     open('/tmp/good.csv','w').write('\n'.join(rows)); open('/tmp/bad.csv','w').write('\n'.join(rows+['הרב,כפול,ש,מ,ע,0501110003,,קבוצה 1,לא','הרב,בלי,טלפון,מ,ע,,,קבוצה 1,לא','הרב,ראש,שני,מ,ע,0501119999,,קבוצה 1,כן']))

@@ -107,6 +107,8 @@ const nm = id => { const p = P[id]; return p ? [p.title, p.first_name, p.last_na
 const isAdmin = () => ME.role === "admin", isStaff = () => ME.role !== "principal";
 const mailOf = phone => phone + "@u.merhav-menahalim.pages.dev";
 const cleanPhone = s => { s = String(s ?? "").trim(); if (/^[\d.]+e\+?\d+$/i.test(s)) s = String(Math.round(Number(s))); s = s.replace(/\D/g, "").replace(/^00/, "").replace(/^972/, "0").replace(/^00/, "0"); return /^[2-9]\d{7,8}$/.test(s) ? "0" + s : s; };
+// מי שמדביק את כל ההודעה, או קוד עם רווחים, ייכנס בכל זאת: לוקחים את 8 הספרות האחרונות
+const onlyCode = s => { s = String(s ?? "").trim(); const d = s.replace(/\D/g, ""); return d.length >= 8 ? d.slice(-8) : s; };
 const okPhone = s => /^0\d{8,9}$/.test(s);
 
 async function boot() {
@@ -137,7 +139,7 @@ function loginPage(msg) {
     <label>קוד אישי<input name="code" type="password" inputmode="numeric" autocomplete="current-password" dir="ltr" required></label>
     <p class="err" id="le" role="alert"></p><button class="btn main big">כניסה</button></form></main>`);
   $("#lf").onsubmit = async e => { e.preventDefault(); const b = $("button", e.target), f = e.target; b.disabled = true; $("#le").textContent = "";
-    const { error } = await sb.auth.signInWithPassword({ email: mailOf(cleanPhone(f.phone.value)), password: f.code.value.trim() });
+    const { error } = await sb.auth.signInWithPassword({ email: mailOf(cleanPhone(f.phone.value)), password: onlyCode(f.code.value) });
     b.disabled = false;
     if (error) { $("#le").textContent = isNet(error) ? heErr(error) : error.status === 429 ? "היו יותר מדי ניסיונות. המתינו כמה דקות ונסו שוב" : T.texts.login_failed; return; }
     store.set("login", Date.now()); boot(); };
@@ -156,8 +158,9 @@ const _he = heErr; heErr = e => e && e.he ? e.he : _he(e);
 function codeBox(list, after) {
   const line = x => `שלום ${x.name}, זו הכניסה שלך לאתר "${T.site.name}": ${location.origin}\nטלפון: ${x.phone}\nקוד אישי: ${x.code}`;
   const m = modal(h`<h2>${list.length > 1 ? "קודים אישיים" : "קוד אישי"}</h2><p class="note">הקוד מוצג עכשיו בלבד, ואינו נשמר באתר. אם הלך לאיבוד, מנפיקים קוד חדש.</p>
-    <div class="scroll"><table><thead><tr><th>שם</th><th>טלפון</th><th>קוד</th><th></th></tr></thead><tbody>${list.map((x, i) => h`<tr><td>${x.name}</td><td dir="ltr">${x.phone}</td><td class="code" dir="ltr">${x.code}</td><td><button class="btn sm" data-c="${i}">העתקת הודעה</button></td></tr>`)}</tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>שם</th><th>טלפון</th><th>קוד</th><th></th></tr></thead><tbody>${list.map((x, i) => h`<tr><td>${x.name}</td><td dir="ltr">${x.phone}</td><td class="code" dir="ltr">${x.code}</td><td><button class="btn sm main" data-k8="${i}">העתקת הקוד</button> <button class="btn sm" data-c="${i}">העתקת הודעה לשליחה</button></td></tr>`)}</tbody></table></div>
     <div class="row end"><button class="btn" data-print>הדפסה</button><button class="btn main" data-x>שמרתי, אפשר לסגור</button></div>`, { sticky: true, wide: true, onclose: after });
+  $$("[data-k8]", m.el).forEach(b => b.onclick = () => copy(list[b.dataset.k8].code));
   $$("[data-c]", m.el).forEach(b => b.onclick = () => copy(line(list[b.dataset.c])));
 }
 const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);

@@ -1,5 +1,5 @@
 // מצב צפייה של מנהל המערכת: {r: inspector | head | principal, g: קבוצה}. ההרשאות עצמן מצומצמות במסד, לפי הכותרת x-view-as
-const VIEWER = "00000000-0000-0000-0000-000000000000", VIEW_OK = /\/rpc\/app_(whoami|live_board|past_presenters)\b/;
+const VIEWER = "00000000-0000-0000-0000-000000000000", VIEW_OK = /\/rpc\/app_(whoami|live_board|past_presenters|next_meeting|notice)\b/;
 let VIEW = null; try { VIEW = JSON.parse(sessionStorage.getItem("mm-view")); } catch { }
 const vfetch = (u, o = {}) => {
   const s = String(u && u.url || u), m = (o.method || "GET").toUpperCase(); if (!VIEW || s.includes("/auth/v1/")) return fetch(u, o);
@@ -76,13 +76,20 @@ function codeBox(list, after) {
   $$("[data-k8]", m.el).forEach(b => b.onclick = () => copy(list[b.dataset.k8].code));
   $$("[data-c]", m.el).forEach(b => b.onclick = () => copy(line(list[b.dataset.c])));
 }
-const NAV = () => [["", "דף הבית"], isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], ["past", "מפגשים קודמים"], ["games", "משחקים"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["meetings", "ניהול מפגשים"], isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], SUGGEST && isStaff() && ["ideas", "הצעות לשיפור"]].filter(Boolean);
+// סמלים פשוטים לתפריט, קווים בלבד
+const ICON = { "": "M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6", board: "M4 5h16v11H4zM8 20h8M12 16v4M8 12l3-3 2 2 3-4", plenary: "M3 4h18v12H3zM12 16v4M8 20h8M7 8h10M7 11h6", meetings: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5", reports: "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5", past: "M12 4a8 8 0 1 0 8 8M12 8v4l3 2M20 4v5h-5", insights: "M9 18h6M10 21h4M7 14a6 6 0 1 1 10 0l-1 2H8z", bank: "M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v13", games: "M4 6h10v14H4zM10 6V3h10v14h-6", people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20c0-4 2-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 6", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6h4V4zM6 14v6h4v-6z", ideas: "M4 5h16v11H9l-5 4z" };
+const icon = k => new Raw(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k] || ""}"/></svg>`);
+const NAVG = () => [["", [["", "דף הבית"]]],
+  ["המפגש", [isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["plenary", "מסך מליאה"], isStaff() && ["meetings", "ניהול מפגשים"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"]]],
+  ["הידע", [["past", "מפגשים קודמים"], ["insights", "מאגר תובנות"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], ["games", "משחקים"]]],
+  ["ניהול", [isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["settings", "הגדרות וגיבוי"], SUGGEST && isStaff() && ["ideas", "הצעות לשיפור"]]]].map(([t, L]) => [t, L.filter(Boolean)]).filter(x => x[1].length);
+const NAV = () => NAVG().flatMap(x => x[1]);
 function shell() {
-  $("#app").innerHTML = val(h`<header class="top"><div class="wrap"><a class="brand" href="#/"><span class="lg"><img src="logo.webp" alt=""></span><span><b>${T.site.name}</b><small>${T.site.tagline}</small></span></a>
-    <div class="who"><span>${nm(ME.id)}</span><span class="net" id="net"></span>${SUGGEST && h`<button class="btn sm ghost" id="sug">${T.buttons.suggest}</button>`}${isAdmin() && h`<button class="btn sm ghost" id="va">צפייה בתור...</button>`}<button class="btn sm ghost" id="out">יציאה</button></div></div>
-    <nav class="wrap" aria-label="תפריט ראשי">${NAV().map(([k, t]) => h`<a href="#/${k}" data-nav="${k}">${t}</a>`)}</nav></header>
+  $("#app").innerHTML = val(h`<header class="top"><div class="bar"><button class="menu" id="mn" aria-label="תפריט" aria-expanded="false" aria-controls="side"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><a class="brand" href="#/"><span class="lg"><img src="logo.webp" alt=""></span><span><b>${T.site.name}</b><small>${T.site.tagline}</small></span></a>
+    <div class="who"><span class="me">${nm(ME.id)}</span><span class="net" id="net"></span>${SUGGEST && h`<button class="btn sm ghost" id="sug">${T.buttons.suggest}</button>`}${isAdmin() && h`<button class="btn sm ghost" id="va">צפייה בתור...</button>`}<button class="btn sm ghost" id="out">יציאה</button></div></div></header>
     ${VIEW && h`<div class="vbar" role="status"><div class="wrap"><b>מצב צפייה: ${VIEWS[VIEW.r][0]}</b>${VIEW.r !== "inspector" && h`<select id="vg" aria-label="הקבוצה">${ME.groups.filter(g => g.active).map(g => h`<option value="${g.id}" ${new Raw(g.id === VIEW.g ? "selected" : "")}>${g.name}</option>`)}</select>`}<span>רואים בדיוק מה שהוא רואה. שום דבר לא נשמר.</span><button class="btn sm" id="vx">חזרה למנהל המערכת</button></div></div>`}
-    <main class="wrap" id="v" tabindex="-1"></main>`);
+    <div class="shell"><nav id="side" aria-label="תפריט ראשי">${NAVG().map(([t, L]) => h`${t && h`<p>${t}</p>`}${L.map(([k, n]) => h`<a href="#/${k}" data-nav="${k}">${icon(k)}${n}</a>`)}`)}</nav><div class="veil" id="veil"></div><main class="wrap" id="v" tabindex="-1"></main></div>`);
+  const menu = on => { document.body.classList.toggle("open", on); $("#mn").setAttribute("aria-expanded", on); }; $("#mn").onclick = () => menu(!document.body.classList.contains("open")); $("#veil").onclick = () => menu(false); $("#side").onclick = e => { if (e.target.closest("a")) menu(false); };
   if ($("#va")) $("#va").onclick = viewAs; if ($("#vx")) $("#vx").onclick = () => setView(null); if ($("#vg")) $("#vg").onchange = e => setView({ r: VIEW.r, g: e.target.value });
   $("#out").onclick = async () => { if (Rec.on) return toast("ההקלטה פועלת. עוצרים אותה בחדר הקבוצה לפני היציאה", true); if (await ask("לצאת מהאתר במחשב הזה?", "יציאה")) { await sb.auth.signOut({ scope: "local" }); store.del("me"); store.del("login"); location.hash = ""; location.reload(); } };
   if ($("#sug")) $("#sug").onclick = suggest; net();
@@ -100,7 +107,7 @@ const ROUTES = {};
 async function route() {
   if (!ME) return; if (leave) { try { leave(); } catch { } leave = null; }
   const [k = "", ...a] = location.hash.replace(/^#\/?/, "").split("/"), v = $("#v"), my = ++navId; if (!v) return;
-  const allowed = NAV().some(n => n[0] === k) || ["room", "guide"].includes(k);
+  const allowed = NAV().some(n => n[0] === k) || ["room", "guide"].includes(k) || (k === "report" && isStaff());
   $$("[data-nav]").forEach(x => { x.classList.toggle("on", x.dataset.nav === k); x.dataset.nav === k ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"); });
   document.body.className = "p-" + (k || "home");
   if (!allowed || !ROUTES[k]) { v.innerHTML = val(h`<p class="empty">הדף לא נמצא, או שאין לכם הרשאה לראות אותו. <a href="#/">לדף הבית</a></p>`); return; }
@@ -115,16 +122,33 @@ function suggest() {
 const stBadge = (k, s) => h`<span class="badge b-${s}">${T.statuses[k][s]}</span>`;
 const meetTitle = m => h`${m.title}${m.kind === "trial" && h` <span class="badge">ניסיון</span>`}`;
 
+// סדר היום: שורה לכל פריט, ובתחילתה שעה
+const agendaOf = s => String(s || "").split("\n").map(x => x.trim()).filter(Boolean).map(x => { const r = x.match(/^(\d{1,2}):(\d{2})\s*-?\s*(.*)$/); return r ? { t: +r[1] * 60 + +r[2], h: r[1] + ":" + r[2], x: r[3] } : { t: null, h: "", x }; });
+const nowMin = () => { const [a, b] = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" }).split(":"); return a * 60 + +b; };
+function agendaView(m) { const L = agendaOf(m.agenda); if (!L.length) return false; const n = m.meeting_date === today() ? nowMin() : -1, cur = L.reduce((a, x, i) => x.t != null && x.t <= n ? i : a, -1); return h`<ol class="agenda">${L.map((x, i) => h`<li class="${i === cur ? "on" : ""}"><b dir="ltr">${x.h}</b><span>${x.x}</span>${i === cur && h`<em>עכשיו</em>`}</li>`)}</ol>`; }
+const daysTo = d => Math.round((Date.parse(d + "T12:00:00Z") - Date.parse(today() + "T12:00:00Z")) / 864e5);
+const inDays = n => n === 0 ? "היום" : n === 1 ? "מחר" : n === 2 ? "בעוד יומיים" : `בעוד ${n} ימים`;
+const dayNo = () => Math.floor(Date.parse(today() + "T12:00:00Z") / 864e5);
+const allConclusions = async () => {
+  const ms = await q(sb.from("meetings").select("id,title,meeting_date,topic").eq("kind", "regular").neq("status", "draft").order("meeting_date", { ascending: false })); if (!ms.length) return { ms, L: [] };
+  const ss = await q(sb.from("sessions").select("id,meeting_id,group_id").eq("status", "done").in("meeting_id", ms.map(m => m.id))), L = [];
+  for (let i = 0; i < ss.length; i += 100) for (let p = 0; ; p += 1000) { const d = await q(sb.from("conclusions").select("id,body,position,session_id").eq("status", "approved").in("session_id", ss.slice(i, i + 100).map(s => s.id)).order("id").range(p, p + 999)); L.push(...d); if (d.length < 1000) break; }
+  const S = Object.fromEntries(ss.map(s => [s.id, s])), at = Object.fromEntries(ms.map((m, i) => [m.id, i])), gi = id => ME.groups.findIndex(g => g.id === id);
+  return { ms, L: L.map(c => { const s = S[c.session_id]; return { ...c, m: ms[at[s.meeting_id]], gid: s.group_id, g: ME.groups[gi(s.group_id)]?.name || "" }; }).sort((a, b) => at[a.m.id] - at[b.m.id] || gi(a.gid) - gi(b.gid) || a.position - b.position) };
+};
 ROUTES[""] = async (v, a, live) => {
-  const [ms, ss] = await Promise.all([q(sb.from("meetings").select("*").order("meeting_date", { ascending: false }).limit(12)), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status"))]); if (!live()) return;
-  const g = Object.fromEntries(ME.groups.map(x => [x.id, x])), open = ms.filter(m => m.status === "open"), drafts = ms.filter(m => m.status === "draft").reverse(), next = drafts.find(m => m.meeting_date >= today());
-  const mine = open.flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s })));
+  const [ms, ss, nx, C, cost] = await Promise.all([q(sb.from("meetings").select("*").eq("status", "open").order("meeting_date")), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status")), rpc("app_next_meeting"), allConclusions(), isAdmin() ? rpc("app_costs").catch(() => []) : []]); if (!live()) return;
+  const g = Object.fromEntries(ME.groups.map(x => [x.id, x])), next = nx[0], mine = ms.flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s })));
+  const say = T.avot[dayNo() % T.avot.length], week = C.L.length ? C.L[Math.floor((dayNo() + 4) / 7) % C.L.length] : null, last = C.L.length ? C.L.filter(c => c.m.id === C.L[0].m.id) : [], tight = cost.filter(c => +c.amount > 0 && c.spent / c.amount >= .7);
   v.innerHTML = val(h`<h1>שלום, ${nm(ME.id)}</h1>
-    ${mine.map(({ m, s }) => h`<section class="card hero"><div><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p><p>${g[s.group_id]?.name} · ${stBadge("session", s.status)}</p></div><a class="btn gold big" href="#/room/${s.id}">כניסה לחדר הקבוצה</a></section>`)}
-    ${open.filter(m => isStaff() || !mine.some(x => x.m.id === m.id)).map(m => h`<section class="card"><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}</p>${isStaff() && h`<div class="row"><a class="btn main" href="#/board/${m.id}">לוח מפגש חי</a><a class="btn" href="#/plenary/${m.id}">מסך מליאה</a></div>`}</section>`)}
-    ${next && h`<section class="card"><p class="eyebrow">המפגש הקרוב</p><h2>${meetTitle(next)}</h2><p>${fmtDate(next.meeting_date)}${next.place && " · " + next.place} · ${stBadge("meeting", next.status)}</p><a class="btn main" href="#/meetings/${next.id}">לפרטים ולפתיחה</a></section>`}
-    ${!open.length && !next && h`<section class="card"><h2>אין מפגש פתוח כרגע</h2><p>${isStaff() ? "אפשר ליצור מפגש חדש במסך ניהול מפגשים." : "כשהמפגש ייפתח, חדר הקבוצה יופיע כאן."}</p>${isStaff() && h`<a class="btn main" href="#/meetings/new">מפגש חדש</a>`}</section>`}
-    <div class="tiles"><a class="card" href="#/past"><h3>מפגשים קודמים</h3><p>מסקנות הקבוצות, לפי מפגש ולפי קבוצה</p></a><a class="card" href="#/games"><h3>משחקים</h3><p>הפעלה על מסך אחד, קלפים להדפסה ודף למנחה</p></a>${(isStaff() || ME.head) && h`<a class="card" href="#/bank"><h3>מרחב הבחירה</h3><p>נקודות לשיח, לפי תחומים</p></a><a class="card" href="#/guide"><h3>דף הדרכה לראש ח'</h3><p>כל המהלך בעמוד אחד, להדפסה</p></a>`}</div>`);
+    ${tight.map(c => h`<p class="note warnbox"><b>היתרה ב${c.kind === "stt" ? "תמלול" : "סיכומים"} מתקרבת לסוף.</b> לפי הערכת האתר נוצלו ${c.spent} מתוך ${c.amount} דולר. <a href="#/settings">לפרטים</a></p>`)}
+    ${mine.map(({ m, s }) => h`<section class="card hero"><div><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p><p>${g[s.group_id]?.name} · ${stBadge("session", s.status)}</p></div><a class="btn gold big" href="#/room/${s.id}">כניסה לחדר הקבוצה</a>${agendaView(m)}</section>`)}
+    ${ms.filter(m => isStaff() || !mine.some(x => x.m.id === m.id)).map(m => h`<section class="card"><p class="eyebrow">המפגש פתוח</p><h2>${meetTitle(m)}</h2><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p>${isStaff() && h`<div class="row"><a class="btn main" href="#/board/${m.id}">לוח מפגש חי</a><a class="btn" href="#/plenary/${m.id}">מסך מליאה</a></div>`}${agendaView(m)}</section>`)}
+    <div class="homeg">${next ? h`<section class="card next"><div class="count"><b>${daysTo(next.meeting_date) > 2 ? daysTo(next.meeting_date) : inDays(daysTo(next.meeting_date))}</b>${daysTo(next.meeting_date) > 2 && h`<span>ימים למפגש</span>`}</div><div><p class="eyebrow">המפגש הקרוב</p><h2>${next.title}</h2><p>${new Date(next.meeting_date + "T12:00:00").toLocaleDateString("he-IL", { weekday: "long" })}, ${fmtDate(next.meeting_date)}${next.place && " · " + next.place}</p>${next.topic && h`<p>הנושא: ${next.topic}</p>`}${isStaff() && h`<a class="btn main" href="#/meetings/${next.id}">לפרטים ולפתיחה</a>`}</div>${agendaView(next)}</section>` : !ms.length && h`<section class="card next"><div><p class="eyebrow">המפגש הקרוב</p><h2>המועד עוד לא נקבע</h2><p>${isStaff() ? "אפשר ליצור מפגש חדש, ולבחור אם להציג את המועד לכולם." : "כשייקבע מועד הוא יופיע כאן."}</p>${isStaff() && h`<a class="btn main" href="#/meetings/new">מפגש חדש</a>`}</div></section>`}
+      <section class="card say"><p class="eyebrow">פתגם יומי</p><blockquote>${say[1]}</blockquote><p class="hint">${say[0]}</p></section></div>
+    ${week && h`<section class="card week"><p class="eyebrow">תובנה שבועית</p><blockquote>${week.body}</blockquote><p class="hint">${week.g} · ${week.m.title} · <a href="#/insights">לכל התובנות</a></p></section>`}
+    ${last.length > 0 && h`<section class="card"><div class="h-row"><h2>מהמפגש האחרון</h2><a href="#/past/${last[0].m.id}">לכל המסקנות</a></div><ul class="lastc">${ME.groups.filter(x => last.some(c => c.gid === x.id)).map(x => last.find(c => c.gid === x.id)).map(c => h`<li><b>${c.g}</b>${c.body}</li>`)}</ul></section>`}
+    <div class="tiles"><a class="card" href="#/past">${icon("past")}<h3>מפגשים קודמים</h3><p>מסקנות הקבוצות, לפי מפגש ולפי קבוצה</p></a><a class="card" href="#/insights">${icon("insights")}<h3>מאגר תובנות</h3><p>חיפוש בכל המסקנות מכל המפגשים</p></a><a class="card" href="#/games">${icon("games")}<h3>משחקים</h3><p>הפעלה על מסך אחד, קלפים להדפסה ודף למנחה</p></a>${(isStaff() || ME.head) && h`<a class="card" href="#/bank">${icon("bank")}<h3>מרחב הבחירה</h3><p>נקודות לשיח, לפי תחומים</p></a><a class="card" href="#/guide">${icon("reports")}<h3>דף הדרכה לראש ח'</h3><p>כל המהלך בעמוד אחד, להדפסה</p></a>`}</div>`);
 };
 ROUTES.guide = async v => { v.innerHTML = val(h`<article class="card sheet"><h1>דף הדרכה לראש ח'</h1><ol class="guide">
   <li><b>נכנסים:</b> טלפון וקוד אישי, ואז "כניסה לחדר הקבוצה". מומלץ מחשב נייד בדפדפן Chrome או Edge, מחובר לחשמל.</li>

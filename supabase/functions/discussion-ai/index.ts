@@ -89,6 +89,7 @@ async function claude(prompt: string, schema: unknown, valid: (x: Any) => boolea
       const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(65000), headers: { "content-type": "application/json", Authorization: "Bearer " + env("ANTHROPIC_API_KEY"), "anthropic-version": "2026-10-21" }, body: JSON.stringify({ model: env("ANTHROPIC_MODEL") || "claude-sonnet-5-6", max_tokens: 8000, system: SYSTEM, messages: [{ role: "user", content: prompt }], output_config: { effort: "medium", format: { type: "json_schema", schema } } }) });
       const d = await r.json().catch(() => null);
       if (!r.ok) { console.error("claude", r.status, d?.error?.type, String(d?.error?.message ?? "").slice(0, 200)); if (r.status === 401 || r.status === 403) last = "מפתח הסיכומים אינו תקין"; else if (/credit|billing/i.test(d?.error?.message ?? "")) last = "אין יתרה בחשבון הסיכומים"; continue; }
+      if (d?.usage) await db.from("ai_usage").insert({ input_tokens: (d.usage.input_tokens ?? 0) + (d.usage.cache_creation_input_tokens ?? 0) + (d.usage.cache_read_input_tokens ?? 0), output_tokens: d.usage.output_tokens ?? 0 }).then(({ error }: Any) => error && console.error("usage", error.message));
       if (d.stop_reason !== "end_turn") { console.error("claude stop", d.stop_reason); continue; }
       const x = JSON.parse(d.content.filter((c: Any) => c.type === "text").map((c: Any) => c.text).join("")); if (valid(x)) return await scrub(x); console.error("claude shape");
     } catch (e) { console.error("claude", (e as Error).name); }

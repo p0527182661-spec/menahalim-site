@@ -60,6 +60,7 @@ ROUTES.room = async (v, [sid], live) => {
   if (Q.ops.length) await Q.flush();
   try { if (!Q.ops.length) await load(); } catch (e) { if (!(isNet(e) && R && R.att)) { Q.stop(); throw e; } }
   if (!live()) { Q.stop(); return; }
+  if (R && R.att) noticeBar(R.m.id, live);
   // האם השרת מוכן להקלטה ולסיכומים
   if (VIEW) svc = { stt: true, ai: true }; else if (R && R.att && R.m.recording_enabled) { try { svc = await ai({ action: "status" }); store.set("svc", svc); } catch (e) { console.error(e); svc = store.get("svc", null); } if (!live()) { Q.stop(); return; } }
   const canRec = () => R.m.recording_enabled && svc && svc.stt && recOk(), recorded = () => R.s.recording_status !== "none";
@@ -117,7 +118,7 @@ ROUTES.room = async (v, [sid], live) => {
   function pending() {
     refreshPeople = () => { }; const p = R.prev;
     $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => h`<li>${c.body}</li>`)}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
-      <section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">הכנת ההקלטה והתחלה</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">מתחילים את הדיון</button>`}</section>`);
+      ${agendaView(R.m) && h`<details class="card"><summary><b>סדר היום</b></summary>${agendaView(R.m)}</details>`}<section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">הכנת ההקלטה והתחלה</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">מתחילים את הדיון</button>`}</section>`);
     if ($("#gr")) $("#gr").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; const stream = await recSetup(); if (!stream) return; go(); begin(stream); };
     const go = () => { R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
     $("#go").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; go(); };

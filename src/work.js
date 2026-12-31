@@ -3,6 +3,7 @@ const WST = { draft: "מתוכננת", open: "פתוחה עכשיו", closed: "�
 const wBadge = s => h`<span class="badge b-${s}">${WST[s]}</span>`, back = (u, t) => h`<p class="wback noprint"><a href="#/${u}">${t}</a></p>`;
 const wWhen = m => [new Date(m.meeting_date + "T12:00:00").toLocaleDateString("he-IL", { weekday: "long" }), fmtDate(m.meeting_date)].join(", ") + (m.start_time ? ` בשעה ${m.start_time.slice(0, 5)}` : "") + (m.place ? " · " + m.place : "");
 const wPeople = n => n === 1 ? "נוכח אחד" : `${n} נוכחים`;
+const mayEnter = () => isAdmin() || (isStaff() && SITE().insp);
 function frontPage(v) {
   v.innerHTML = val(h`<header class="hello center"><h1>${greet()}, ${nm(ME.id)}</h1><p>${hebDate()}</p></header>
     <div class="doors"><a class="door main" href="#/work">${icon("people")}<b>חדר הסדנאות</b><span>נוכחות, הקלטה ומסקנות</span></a><a class="door" href="#/home">${icon("")}<b>בית המנהלים</b><span>ידע, שיתוף וכלים לעבודה</span></a></div>`);
@@ -26,22 +27,28 @@ async function workOne(v, id, live) {
   const m = await q(sb.from("meetings").select("*").eq("id", id).maybeSingle()); if (!live()) return;
   if (!m) { v.innerHTML = val(h`${back("work", "לכל הסדנאות")}<p class="empty">הסדנה לא נמצאה.</p>`); return; }
   v.innerHTML = val(h`${back("work", "לכל הסדנאות")}<div class="h-row"><div><h1>${meetTitle(m)}</h1><p>${wWhen(m)}</p></div>${wBadge(m.status)}</div>
-    <div class="row wact">${m.status === "draft" ? h`<button class="btn gold big" data-go="open">פתיחת הסדנה</button>` : m.status === "open" ? h`<button class="btn" data-go="closed">סגירת הסדנה</button>` : isAdmin() && h`<button class="btn" data-go="open">פתיחה מחדש</button>`}<a class="btn" href="#/meetings/${id}">פרטים ועריכה</a>${m.status !== "draft" && h`<a class="btn" href="#/report/${id}">סיכום להדפסה</a>`}</div>
-    <p class="hint">${m.recording_enabled ? m.status === "open" ? isAdmin() ? "ההקלטה מתחילה בתוך החדר. בחרו קבוצה למטה ולחצו \"כניסה לחדר והקלטה\"." : "ההקלטה מתחילה בתוך החדר, אצל מנהל החץ שמוביל את הקבוצה." : m.status === "closed" ? "" : "אחרי פתיחת הסדנה, ההקלטה מתחילה בתוך החדר של כל קבוצה." : "ההקלטה כבויה בסדנה הזו. אפשר להפעיל אותה בפרטים ועריכה."}${""}</p><div id="wg"></div>`);
+    <div class="row wact">${m.status === "draft" ? h`<button class="btn gold big" data-go="open">פתיחת הסדנה</button>` : m.status === "open" ? h`<button class="btn" data-go="closed">סגירת הסדנה</button>` : isAdmin() && h`<button class="btn" data-go="open">פתיחה מחדש</button>`}<a class="btn" href="#/meetings/${id}">פרטים ועריכה</a>${m.status !== "draft" && h`<a class="btn" href="#/report/${id}">סיכום להדפסה</a>`}${isAdmin() && h`<button class="btn danger" id="wdel">מחיקה</button>`}</div>
+    <p class="hint">${m.recording_enabled ? m.status === "open" ? mayEnter() ? "ההקלטה מתחילה בתוך החדר. בחרו קבוצה למטה ולחצו \"כניסה לחדר והקלטה\"." : "ההקלטה מתחילה בתוך החדר, אצל מנהל החץ שמוביל את הקבוצה." : m.status === "closed" ? "" : "אחרי פתיחת הסדנה, ההקלטה מתחילה בתוך החדר של כל קבוצה." : "ההקלטה כבויה בסדנה הזו. אפשר להפעיל אותה בפרטים ועריכה."}${""}</p><div id="wg"></div>`);
   let ss = [];
   const f = async () => {
     ss = await q(sb.from("sessions").select("id,group_id,leader_id,status,recording_status").eq("meeting_id", id)); const ids = ss.map(s => s.id);
     const [at, cs] = ids.length ? await Promise.all([q(sb.from("attendance").select("session_id,profile_id,guest_name,present").in("session_id", ids).limit(5000)), q(sb.from("conclusions").select("session_id,body,position").in("session_id", ids).eq("status", "approved").order("position"))]) : [[], []]; if (!live()) return;
     const pos = s => ME.groups.findIndex(g => g.id === s.group_id), who = (s, p) => at.filter(a => a.session_id === s.id && a.present === p).map(a => a.guest_name || nm(a.profile_id)).filter(Boolean);
     $("#wg").innerHTML = val(ss.sort((a, b) => pos(a) - pos(b)).map(s => { const y = who(s, true), n = who(s, false), C = cs.filter(c => c.session_id === s.id); return h`<section class="card wgr"><div class="h-row"><div><h2>${ME.groups[pos(s)]?.name}</h2><small>${s.leader_id ? "מנהל חץ: " + nm(s.leader_id) : "עוד לא נקבע מוביל"}</small></div>${m.status !== "draft" && h`<span class="badge">${SST[s.status]}</span>`}</div>
-      ${m.status !== "draft" && h`${y.length > 0 && h`<p><b>נכחו ${y.length}:</b> ${y.join(", ")}</p>`}${n.length > 0 && h`<p class="hint"><b>נעדרו ${n.length}:</b> ${n.join(", ")}</p>`}${C.length > 0 && h`<h3>מסקנות</h3><ol class="concl">${C.map(c => h`<li>${c.body}</li>`)}</ol>`}<div class="row">${m.status === "open" && (leads(s) || isAdmin()) && h`<button class="btn main" data-in="${s.id}">${s.status === "done" ? "למסקנות" : m.recording_enabled ? "כניסה לחדר והקלטה" : "כניסה לחדר"}</button>`}${s.recording_status !== "none" && h`<button class="btn sm" data-wt="${s.id}" data-tn="${ME.groups[pos(s)]?.name}">הצגת התמלול</button>`}</div>`}</section>`; }));
-    // מנהל המערכת נכנס לכל חדר. אם אינו המוביל, הוא נקבע כמוביל אחרי אישור
+      ${m.status !== "draft" && h`${y.length > 0 && h`<p><b>נכחו ${y.length}:</b> ${y.join(", ")}</p>`}${n.length > 0 && h`<p class="hint"><b>נעדרו ${n.length}:</b> ${n.join(", ")}</p>`}${C.length > 0 && h`<h3>מסקנות</h3><ol class="concl">${C.map(c => h`<li>${c.body}</li>`)}</ol>`}<div class="row">${m.status === "open" && (leads(s) || mayEnter()) && h`<button class="btn main" data-in="${s.id}">${s.status === "done" ? "למסקנות" : m.recording_enabled ? "כניסה לחדר והקלטה" : "כניסה לחדר"}</button>`}${s.recording_status !== "none" && h`<button class="btn sm" data-wt="${s.id}" data-tn="${ME.groups[pos(s)]?.name}">הצגת התמלול</button>`}</div>`}</section>`; }));
+    // מנהל המערכת, ובתקופת הניסויים גם המפקח, נכנסים לכל חדר. מי שאינו המוביל נקבע כמוביל אחרי אישור
     $$("[data-in]").forEach(b => b.onclick = () => busy(b, async () => { const s = ss.find(x => x.id === b.dataset.in), g = ME.groups[pos(s)]?.name;
-      if (!leads(s)) { if (s.leader_id && !await ask(`${nm(s.leader_id)} מוביל את ${g}. להחליף אותו בך ולהיכנס לחדר? הוא לא יוכל להפעיל את החדר, עד שתקבע אותו שוב בפרטי הסדנה.`, "החלפה וכניסה")) return; await rpc("app_appoint_leader", { p_session: s.id, p_profile: ME.id }); }
+      if (!leads(s)) { if (s.leader_id && !await ask(`${nm(s.leader_id)} מוביל את ${g}. להחליף אותו בך ולהיכנס לחדר? הוא לא יוכל להפעיל את החדר, עד ${isAdmin() ? "שתקבע" : "שמנהל המערכת יקבע"} אותו שוב בפרטי הסדנה.${s.recording_status === "recording" ? " שימו לב: בחדר הזה מתקיימת עכשיו הקלטה, והכניסה תפריע לה." : ""}`, "החלפה וכניסה")) return; await rpc("app_enter_session", { p_session: s.id }); }
       location.hash = "#/room/" + s.id; }));
     $$("[data-wt]").forEach(b => b.onclick = () => busy(b, () => showTranscript(b.dataset.wt, b.dataset.tn)));
   };
   await f(); if (!live()) return; if (m.status === "open") poll(() => f().catch(e => console.error(e)), T.limits.live_board_refresh_seconds * 1000);
+  if ($("#wdel")) $("#wdel").onclick = e => busy(e.target, async () => {
+    if (m.status === "open") return toast(ERR.close_before_delete, true);
+    const has = ss.some(s => s.status !== "pending" || s.recording_status !== "none");
+    if (!await ask(`למחוק לצמיתות את "${m.title}"? ${has ? "יימחקו גם הנוכחות, התמלולים, המסקנות וההקלטות של כל הקבוצות." : "לא התקיימה בה עדיין שיחה."} אי אפשר לשחזר.`, "מחיקה לצמיתות")) return;
+    if (has && !await ask("בטוח? יש בסדנה הזו תוכן שנשמר.", "כן, למחוק")) return;
+    const had = await rpc("app_delete_meeting", { p_meeting: id }); if (had) fn({ action: "cleanup" }, "discussion-ai").catch(x => console.error(x)); toast("הסדנה נמחקה"); location.hash = "#/work"; });
   $$("[data-go]").forEach(b => b.onclick = () => busy(b, async () => { const s = b.dataset.go, nol = ss.filter(x => !x.leader_id).length, early = daysTo(m.meeting_date);
     if (!await ask(s === "closed" ? "לסגור את הסדנה? הנוכחות והמסקנות יינעלו." : m.status === "closed" ? "לפתוח מחדש? אפשר יהיה שוב לתקן נוכחות ומסקנות." : `לפתוח את הסדנה עכשיו?${early > 0 ? ` המועד שנקבע הוא ${inDays(early)}, ואי אפשר לחזור ממצב פתוח למתוכנן.` : ""}${nol ? ` ב-${nol} קבוצות עוד לא נקבע מוביל.` : ""}`, s === "closed" ? "סגירה" : "פתיחה")) return;
     await q(sb.from("meetings").update({ status: s }).eq("id", id)); if (s === "closed" && isAdmin() && await ask("הסדנה נסגרה. כדאי להוריד עכשיו גיבוי של כל הנתונים.", T.buttons.backup, "אחר כך")) await backup(); route(); }));

@@ -12,7 +12,7 @@ let toastT;
 function toast(m, bad) { const t = $("#toast"); t.textContent = m; t.className = "on" + (bad ? " bad" : ""); clearTimeout(toastT); toastT = setTimeout(() => t.className = "", bad ? 7000 : 3500); }
 const ERR = { poll_needs_conclusions: "אפשר לפתוח הצבעה רק במפגש פתוח, אחרי שיש בו לפחות שתי מסקנות מאושרות", poll_closed: "ההצבעה נסגרה",
   mail_prefs_email_check: "כתובת המייל אינה תקינה",
-  view_only: "מצב צפייה בלבד. שום דבר לא נשמר ולא השתנה", not_allowed: "אין לכם הרשאה לפעולה הזו", conclusions_count: "אפשר לאשר בין מסקנה אחת ל-5 מסקנות", only_admin_reopens: "רק מנהל המערכת יכול לפתוח מפגש שנסגר",
+  view_only: "מצב צפייה בלבד. שום דבר לא נשמר ולא השתנה", close_before_delete: "אי אפשר למחוק סדנה פתוחה. סגרו אותה קודם", meeting_not_open: "הסדנה אינה פתוחה", not_allowed: "אין לכם הרשאה לפעולה הזו", conclusions_count: "אפשר לאשר בין מסקנה אחת ל-5 מסקנות", only_admin_reopens: "רק מנהל המערכת יכול לפתוח מפגש שנסגר",
   illegal_session_transition: "מצב הדיון השתנה בינתיים. רעננו את הדף", illegal_meeting_transition: "מצב המפגש השתנה בינתיים. רעננו את הדף",
   audience_is_fixed: "אי אפשר לשנות את סוג הקבוצות אחרי שהמפגש נוצר", profiles_phone_key: "מספר הטלפון כבר רשום אצל אדם אחר", groups_name_key: "כבר יש קבוצה בשם הזה", profiles_phone_check: "מספר הטלפון אינו תקין" };
 const isNet = e => !!e && (!e.code || /^PGRST30/.test(e.code)) && (!navigator.onLine || /fetch|network|load failed|timeout|JWT expired/i.test(e.message || ""));

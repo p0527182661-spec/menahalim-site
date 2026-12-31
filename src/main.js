@@ -16,7 +16,7 @@ const nm = id => { const p = P[id]; return p ? [p.title, p.first_name, p.last_na
 const leads = s => VIEW ? VIEW.r === "head" && s.group_id === VIEW.g : s.leader_id === ME.id;
 const isAdmin = () => ME.role === "admin", isStaff = () => ME.role !== "principal";
 // מבנה האתר: מסך פתיחה עם שני חלקים. home: מי רואה את "בית המנהלים" (admin, staff, all). stages: שלבי הדיון בחדר
-const SITE = () => ({ split: true, home: "staff", stages: false, ...(SET.site || {}) }), split = () => SITE().split, simple = () => split() && !SITE().stages;
+const SITE = () => ({ split: true, home: "staff", stages: false, insp: true, ...(SET.site || {}) }), split = () => SITE().split, simple = () => split() && !SITE().stages;
 const hasHome = () => !split() || isAdmin() || SITE().home === "all" || (SITE().home === "staff" && isStaff());
 const WORK = ["work", "room", "practice", "guide", "meetings", "reports", "report"], HK = () => split() ? "home" : "";
 const mailOf = phone => phone + "@u.merhav-menahalim.pages.dev";

@@ -97,7 +97,7 @@ async function practiceRoom() {
     prev: { m: { title: "מפגש לדוגמה", meeting_date: "2026-11-10" }, c: [{ id: id(9), body: "משתפים את ההורים בהצלחה אחת בכל שבוע, עוד לפני שמדברים על הקושי." }], ch: [], cmt: [{ id: id(7), conclusion_id: id(9), profile_id: id(0), due: null, result: null }] } };
 }
 ROUTES.practice = async (v, a, live) => {
-  v.innerHTML = val(h`<div class="note prac noprint"><b>חדר תרגול.</b> זה בדיוק החדר שיהיה במפגש, עם קבוצה לדוגמה. אפשר ללחוץ על הכול, ושום דבר לא נשמר ולא נשלח. <span class="row"><button class="btn sm" id="prr">להתחיל מחדש</button><button class="btn sm" id="prm">בדיקת מיקרופון</button><a class="btn sm" href="#/guide">דף ההדרכה</a></span></div><div id="pv1"></div>`);
+  v.innerHTML = val(h`${split() && back("work", "לחדר הסדנאות")}<div class="note prac noprint"><b>${split() ? "התנסות." : "חדר תרגול."}</b> זה בדיוק החדר שיהיה ${split() ? "בסדנה" : "במפגש"}, עם קבוצה לדוגמה. אפשר ללחוץ על הכול, ושום דבר לא נשמר ולא נשלח. <span class="row"><button class="btn sm" id="prr">להתחיל מחדש</button><button class="btn sm" id="prm">בדיקת מיקרופון</button><a class="btn sm" href="#/guide">דף ההדרכה</a></span></div><div id="pv1"></div>`);
   $("#prr").onclick = route; $("#prm").onclick = async () => { const s = await recSetup(); if (s) { s.getTracks().forEach(t => t.stop()); toast("המיקרופון עובד. בתרגול לא מקליטים"); } };
   PRACT = true; try { await ROUTES.room($("#pv1"), ["practice"], live); } finally { if (!live()) PRACT = false; } const o = leave; leave = () => { PRACT = false; if (o) o(); };
 };

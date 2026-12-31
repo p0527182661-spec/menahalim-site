@@ -15,6 +15,10 @@ let ME = null, P = {}, SET = {}, leave = null, navId = 0;
 const nm = id => { const p = P[id]; return p ? [p.title, p.first_name, p.last_name].filter(Boolean).join(" ") : ""; };
 const leads = s => VIEW ? VIEW.r === "head" && s.group_id === VIEW.g : s.leader_id === ME.id;
 const isAdmin = () => ME.role === "admin", isStaff = () => ME.role !== "principal";
+// מבנה האתר: מסך פתיחה עם שני חלקים. home: מי רואה את "בית המנהלים" (admin, staff, all). stages: שלבי הדיון בחדר
+const SITE = () => ({ split: true, home: "staff", stages: false, ...(SET.site || {}) }), split = () => SITE().split, simple = () => split() && !SITE().stages;
+const hasHome = () => !split() || isAdmin() || SITE().home === "all" || (SITE().home === "staff" && isStaff());
+const WORK = ["work", "room", "practice", "guide", "meetings", "reports", "report"], HK = () => split() ? "home" : "";
 const mailOf = phone => phone + "@u.merhav-menahalim.pages.dev";
 const cleanPhone = s => { s = String(s ?? "").trim(); if (/^[\d.]+e\+?\d+$/i.test(s)) s = String(Math.round(Number(s))); s = s.replace(/\D/g, "").replace(/^00/, "").replace(/^972/, "0").replace(/^00/, "0"); return /^[2-9]\d{7,8}$/.test(s) ? "0" + s : s; };
 // מי שמדביק את כל ההודעה, או קוד עם רווחים, ייכנס בכל זאת: לוקחים את 8 הספרות האחרונות
@@ -79,8 +83,8 @@ function codeBox(list, after) {
 // סמלים פשוטים לתפריט, קווים בלבד
 const ICON = { usage: "M4 20V10M10 20V4M16 20v-7M22 20H2", meet: "M4 4h16v16H4zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M7 17c.5-2.500 2-3.500 5-3.500s4.500 1 5 3.500", welcome: "M4 21V9l8-6 8 6v12M9 21v-7h6v7", wins: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.3 6-5.4-3.1-5.4 3.1 1.3-6L3.4 9.3l6-.7z", mine: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c0-5 3-7 8-7s8 2 8 7", year: "M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6", practice: "M8 5v14l11-7z", help: "M3 5h12v8H8l-5 4zM18 9h3v11l-4-3h-6v-2", "": "M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6", board: "M4 5h16v11H4zM8 20h8M12 16v4M8 12l3-3 2 2 3-4", plenary: "M3 4h18v12H3zM12 16v4M8 20h8M7 8h10M7 11h6", meetings: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5", reports: "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5", past: "M12 4a8 8 0 1 0 8 8M12 8v4l3 2M20 4v5h-5", insights: "M9 18h6M10 21h4M7 14a6 6 0 1 1 10 0l-1 2H8z", bank: "M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v13", games: "M4 6h10v14H4zM10 6V3h10v14h-6", people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20c0-4 2-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 6", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6h4V4zM6 14v6h4v-6z", ideas: "M4 5h16v11H9l-5 4z" };
 const icon = k => new Raw(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k] || ""}"/></svg>`);
-const NAVG = () => [["", [["", "דף הבית"], ["mine", "הדף שלי"]]],
-  ["המפגש", [isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["welcome", "מסך פתיחה"], isStaff() && ["plenary", "מסך מליאה"], isStaff() && ["meetings", "ניהול מפגשים"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["year", "מבט שנתי"], (isStaff() || ME.head) && ["practice", "חדר תרגול"]]],
+const NAVG = () => !hasHome() ? [["", [["", "חדר הסדנאות"]]]] : [["", [split() && ["", "מסך הפתיחה"], [HK(), "דף הבית"], ["mine", "הדף שלי"]]],
+  ["המפגש", [isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["welcome", "מסך פתיחה"], isStaff() && ["plenary", "מסך מליאה"], !split() && isStaff() && ["meetings", "ניהול מפגשים"], !split() && (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["year", "מבט שנתי"], !split() && (isStaff() || ME.head) && ["practice", "חדר תרגול"]]],
   ["הידע", [["past", "מפגשים קודמים"], ["insights", "מאגר תובנות"], ["meet", "הכירו את המנהלים"], ["help", "עזרה הדדית"], ["wins", "הצלחות ושאלת השבוע"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], ["games", "משחקים"]]],
   ["ניהול", [isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["usage", "נתוני שימוש"], isAdmin() && ["settings", "הגדרות וגיבוי"], SUGGEST && isStaff() && ["ideas", "הצעות לשיפור"]]]].map(([t, L]) => [t, L.filter(Boolean)]).filter(x => x[1].length);
 const NAV = () => NAVG().flatMap(x => x[1]);
@@ -107,9 +111,9 @@ const ROUTES = {};
 async function route() {
   if (!ME) return; if (leave) { try { leave(); } catch { } leave = null; }
   const [k = "", ...a] = location.hash.replace(/^#\/?/, "").split("/"), v = $("#v"), my = ++navId; if (!v) return;
-  const allowed = NAV().some(n => n[0] === k) || ["room", "guide", "vote"].includes(k) || (["report", "summary"].includes(k) && isStaff());
+  const allowed = NAV().some(n => n[0] === k) || ["room", "guide", "vote"].includes(k) || (["report", "summary"].includes(k) && isStaff()) || (split() && (k === "work" || (k === "meetings" && isStaff()) || (["reports", "practice"].includes(k) && (isStaff() || ME.head))));
   $$("[data-nav]").forEach(x => { x.classList.toggle("on", x.dataset.nav === k); x.dataset.nav === k ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"); });
-  document.body.className = "p-" + (k || "home");
+  document.body.className = "p-" + (k || (!split() ? "home" : hasHome() ? "front" : "work")) + (split() && (!k || WORK.includes(k) || !hasHome()) ? " clean" : "");
   if (!allowed || !ROUTES[k]) { v.innerHTML = val(h`<p class="empty">הדף לא נמצא, או שאין לכם הרשאה לראות אותו. <a href="#/">לדף הבית</a></p>`); return; }
   v.innerHTML = '<p class="empty">טוען...</p>';
   clearTimeout(route.t); if (!route.q) v.classList.add("enter"); route.q = false; route.t = setTimeout(() => v.classList.remove("enter"), 1800);
@@ -140,7 +144,8 @@ const allConclusions = async () => {
   return { ms, L: L.map(c => { const s = S[c.session_id]; return { ...c, m: ms[at[s.meeting_id]], gid: s.group_id, g: ME.groups[gi(s.group_id)]?.name || "" }; }).sort((a, b) => at[a.m.id] - at[b.m.id] || gi(a.gid) - gi(b.gid) || a.position - b.position) };
 };
 const homeTiles = Q => { const st = isStaff() || ME.head, L = [st && ["practice", "חדר תרגול", "בלי שיישמר דבר"], ["wins", "הצלחות קטנות", "ושאלת השבוע"], ["meet", "הכירו את המנהלים", Q.card ? "ובמה אפשר להתייעץ" : "הכרטיס שלך עוד ריק"], ["help", "עזרה הדדית", "מבקשים ומציעים עצה"], ["past", "מפגשים קודמים", "המסקנות של כל קבוצה"], ["insights", "מאגר תובנות", "חיפוש בכל המסקנות"], ["games", "משחקים", "לשחק ולהדפיס קלפים"], st && ["bank", "מרחב הבחירה", "נקודות מוכנות לשיח"], st && ["guide", "דף הדרכה למנהל חץ", "עמוד אחד להדפסה", "reports"]].filter(Boolean); const x = (k, t, d) => h`${icon(k)}<span><b>${t}</b><small>${d}</small></span>`; return h`<div class="tiles tl" style="--n:${Math.ceil((L.length + 1) / 2)}">${L.map(([k, t, d, i]) => h`<a class="card" href="#/${k}">${x(i || k, t, d)}</a>`)}<button class="card" id="trg">${x("welcome", "סיור קצר באתר", "כל מה שיש כאן")}</button></div>`; };
-ROUTES[""] = async (v, a, live) => {
+ROUTES[""] = (v, a, live) => !split() ? ROUTES.home(v, a, live) : hasHome() ? frontPage(v) : ROUTES.work(v, [], live);
+ROUTES.home = async (v, a, live) => {
   const [ms, ss, ups, C, cost, fbd, hp, V, E, Q] = await Promise.all([q(sb.from("meetings").select("*").eq("status", "open").order("meeting_date")), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status")), rpc("app_upcoming"), allConclusions(), isAdmin() ? rpc("app_costs").catch(() => []) : [], rpc("app_feedback_due"), q(sb.from("help_posts").select("id,kind,domain,body,profile_id").eq("status", "open").order("created_at", { ascending: false }).limit(3)), livelyData(), eventsData(), meetData()]); if (!live()) return;
   const g = Object.fromEntries(ME.groups.map(x => [x.id, x])), mine = ms.flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s })));
   // מפגש שכבר נפתח ומועדו עוד לא עבר נשאר במשבצת השעון, כדי שמבנה הדף לא ישתנה
@@ -156,7 +161,15 @@ ROUTES[""] = async (v, a, live) => {
     ${hp.length > 0 && h`<section class="card"><div class="h-row"><h2>עזרה הדדית</h2><a href="#/help">לכל הפניות</a></div><ul class="lastc">${hp.map(x => h`<li><b>${x.kind === "need" ? "מבקש עזרה" : "מציע עזרה"} · ${x.domain}</b>${x.body.length > 110 ? x.body.slice(0, 110) + "..." : x.body}</li>`)}</ul></section>`}</div>`);
   runCountdowns(); runNews(V.N); countUp(); const quiet = () => { route.q = true; return route(); }; bindQ(V.W, quiet); bindWins(V.C, quiet); bindRsvp(quiet); bindMeet(quiet); bindGreet(E.G, quiet); if (ms.length || ups.some(u => u.meeting_date === today())) watchPoll(live); $("#trg").onclick = () => tour(next, false); if (E.first && !tour.did) { tour.did = true; tour(next, true); } if ($("#fbb")) $("#fbb").onclick = () => feedbackDlg(fbd[0]);
 };
-ROUTES.guide = async v => { v.innerHTML = val(h`<article class="card sheet"><h1>דף הדרכה למנהל חץ</h1><ol class="guide">
+ROUTES.guide = async v => { if (simple()) { v.innerHTML = val(h`${back("work", "לחדר הסדנאות")}<article class="card sheet"><h1>דף הדרכה למנהל חץ</h1><ol class="guide">
+  <li><b>לפני שמתחילים:</b> מחשב נייד בדפדפן Chrome או Edge, מחובר לחשמל, במרכז השולחן. נכנסים עם הטלפון והקוד האישי, ולוחצים "כניסה לחדר".</li>
+  <li><b>נוכחות:</b> מסמנים מי נמצא. אפשר להוסיף אורח, ולתקן עד שהסדנה נסגרת.</li>
+  <li><b>הקלטה:</b> לוחצים "התחלת ההקלטה", מקריאים למשתתפים את ההודעה, ועושים בדיקת קול קצרה.</li>
+  <li><b>השיחה:</b> מניחים את המחשב בצד ומדברים. אין צורך ללחוץ על דבר. לא סוגרים את המחשב ואת הדפדפן. אפשר לעצור את ההקלטה בכל רגע.</li>
+  <li><b>מסקנות:</b> לוחצים "סיום השיחה". אחרי דקה בערך מופיעות הצעות מתוך ההקלטה. קוראים יחד, מתקנים, מוחקים ומאשרים. מומלץ 3 עד 5 מסקנות.</li>
+  <li><b>אין הקלטה?</b> אפשר לקיים את השיחה בלעדיה, ולכתוב את המסקנות לבד.</li>
+  <li><b>אין אינטרנט?</b> ממשיכים כרגיל. הכול נשמר במחשב ונשלח כשהחיבור חוזר. לא סוגרים את הדף עד שמופיע "נשמר".</li>
+  <li><b>פרטיות:</b> בלי שמות של תלמידים, אנשי צוות או הורים, ובלי פרטים מזהים.</li></ol></article><p class="center noprint"><button class="btn main" data-print>הדפסה</button></p>`); return; } v.innerHTML = val(h`<article class="card sheet"><h1>דף הדרכה למנהל חץ</h1><ol class="guide">
   <li><b>נכנסים:</b> טלפון וקוד אישי, ואז "כניסה לחדר הקבוצה". מומלץ מחשב נייד בדפדפן Chrome או Edge, מחובר לחשמל.</li>
   <li><b>נוכחות:</b> מסמנים לכל אחד נוכח או נעדר. אפשר להוסיף אורח, ולתקן עד שהמפגש נסגר.</li>
   <li><b>מה קרה מאז:</b> קוראים את המסקנות מהמפגש הקודם, ושואלים מה קרה בינתיים.</li>

@@ -1,8 +1,8 @@
 // נתוני שימוש: הרישום, והמסך של מנהל המערכת. לא נרשמים תוכן מוקלד, הצבעה, משוב ותודה אישית
 const UT = { sid: null, q: [], cur: null, act: 0, inp: Date.now(), beat: Date.now(), ready: null, busy: false }, UT_GAP = 30 * 60000;
 const utOn = () => ME && !VIEW;
-const UT_NAMES = { "": "דף הבית", room: "חדר הקבוצה", guide: "דף הדרכה למנהל חץ", vote: "הצבעה", report: "דוח המפגש", summary: "סיכום שנה" };
-const utName = r => UT_NAMES[r] || (NAV().find(n => n[0] === r) || [])[1] || r;
+const UT_NAMES = { work: "חדר הסדנאות", home: "בית המנהלים", meetings: "ניהול מפגשים", reports: "דוח נוכחות", practice: "חדר תרגול", room: "חדר הקבוצה", guide: "דף הדרכה למנהל חץ", vote: "הצבעה", report: "דוח המפגש", summary: "סיכום שנה" };
+const utName = r => (r === "" ? !split() ? "דף הבית" : hasHome() ? "מסך הפתיחה" : "חדר הסדנאות" : UT_NAMES[r]) || (NAV().find(n => n[0] === r) || [])[1] || r;
 function utInfo() {
   const u = navigator.userAgent, tab = /iPad|Tablet/i.test(u) || /Android/i.test(u) && !/Mobile/i.test(u) || /Macintosh/.test(u) && navigator.maxTouchPoints > 1;
   let via = "resume"; try { if (sessionStorage.getItem("mm-ulogin")) { via = "login"; sessionStorage.removeItem("mm-ulogin"); } } catch { }

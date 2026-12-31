@@ -9,3 +9,7 @@ $P -d $D -c "insert into app.setup values (encode(sha256('$1'::bytea),'hex'), no
 
 # הסיור הראשון נבדק ב-e2e_fest.py בלבד. בשאר הבדיקות הוא מסומן כאילו כבר נצפה
 $P -d $D -c "create function public.t_seen() returns trigger language plpgsql security definer as \$\$ begin insert into public.welcomed(profile_id) values (new.id); return new; end \$\$; create trigger t_seen after insert on public.profiles for each row execute function public.t_seen()"
+
+# permissions.py מריצים אחרי: SPLIT=1 DB=t sh tests/db.sh x
+# הבדיקות הוותיקות בודקות את המבנה המלא. המבנה עם מסך הפתיחה נבדק ב-e2e_split.py (SPLIT=1)
+[ -n "$SPLIT" ] || $P -d $D -c "insert into public.settings(key,value) values ('site','{\"split\":false}') on conflict (key) do update set value=excluded.value"

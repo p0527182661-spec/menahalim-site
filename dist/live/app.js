@@ -119,6 +119,10 @@ let ME = null, P = {}, SET = {}, leave = null, navId = 0;
 const nm = id => { const p = P[id]; return p ? [p.title, p.first_name, p.last_name].filter(Boolean).join(" ") : ""; };
 const leads = s => VIEW ? VIEW.r === "head" && s.group_id === VIEW.g : s.leader_id === ME.id;
 const isAdmin = () => ME.role === "admin", isStaff = () => ME.role !== "principal";
+// מבנה האתר: מסך פתיחה עם שני חלקים. home: מי רואה את "בית המנהלים" (admin, staff, all). stages: שלבי הדיון בחדר
+const SITE = () => ({ split: true, home: "staff", stages: false, ...(SET.site || {}) }), split = () => SITE().split, simple = () => split() && !SITE().stages;
+const hasHome = () => !split() || isAdmin() || SITE().home === "all" || (SITE().home === "staff" && isStaff());
+const WORK = ["work", "room", "practice", "guide", "meetings", "reports", "report"], HK = () => split() ? "home" : "";
 const mailOf = phone => phone + "@u.merhav-menahalim.pages.dev";
 const cleanPhone = s => { s = String(s ?? "").trim(); if (/^[\d.]+e\+?\d+$/i.test(s)) s = String(Math.round(Number(s))); s = s.replace(/\D/g, "").replace(/^00/, "").replace(/^972/, "0").replace(/^00/, "0"); return /^[2-9]\d{7,8}$/.test(s) ? "0" + s : s; };
 // מי שמדביק את כל ההודעה, או קוד עם רווחים, ייכנס בכל זאת: לוקחים את 8 הספרות האחרונות
@@ -183,8 +187,8 @@ function codeBox(list, after) {
 // סמלים פשוטים לתפריט, קווים בלבד
 const ICON = { usage: "M4 20V10M10 20V4M16 20v-7M22 20H2", meet: "M4 4h16v16H4zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M7 17c.5-2.500 2-3.500 5-3.500s4.500 1 5 3.500", welcome: "M4 21V9l8-6 8 6v12M9 21v-7h6v7", wins: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.3 6-5.4-3.1-5.4 3.1 1.3-6L3.4 9.3l6-.7z", mine: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c0-5 3-7 8-7s8 2 8 7", year: "M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6", practice: "M8 5v14l11-7z", help: "M3 5h12v8H8l-5 4zM18 9h3v11l-4-3h-6v-2", "": "M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6", board: "M4 5h16v11H4zM8 20h8M12 16v4M8 12l3-3 2 2 3-4", plenary: "M3 4h18v12H3zM12 16v4M8 20h8M7 8h10M7 11h6", meetings: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5", reports: "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5", past: "M12 4a8 8 0 1 0 8 8M12 8v4l3 2M20 4v5h-5", insights: "M9 18h6M10 21h4M7 14a6 6 0 1 1 10 0l-1 2H8z", bank: "M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v13", games: "M4 6h10v14H4zM10 6V3h10v14h-6", people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20c0-4 2-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 6", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6h4V4zM6 14v6h4v-6z", ideas: "M4 5h16v11H9l-5 4z" };
 const icon = k => new Raw(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k] || ""}"/></svg>`);
-const NAVG = () => [["", [["", "דף הבית"], ["mine", "הדף שלי"]]],
-  ["המפגש", [isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["welcome", "מסך פתיחה"], isStaff() && ["plenary", "מסך מליאה"], isStaff() && ["meetings", "ניהול מפגשים"], (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["year", "מבט שנתי"], (isStaff() || ME.head) && ["practice", "חדר תרגול"]]],
+const NAVG = () => !hasHome() ? [["", [["", "חדר הסדנאות"]]]] : [["", [split() && ["", "מסך הפתיחה"], [HK(), "דף הבית"], ["mine", "הדף שלי"]]],
+  ["המפגש", [isStaff() && ["board", "לוח מפגש חי"], isStaff() && ["welcome", "מסך פתיחה"], isStaff() && ["plenary", "מסך מליאה"], !split() && isStaff() && ["meetings", "ניהול מפגשים"], !split() && (isStaff() || ME.head) && ["reports", "דוח נוכחות"], isStaff() && ["year", "מבט שנתי"], !split() && (isStaff() || ME.head) && ["practice", "חדר תרגול"]]],
   ["הידע", [["past", "מפגשים קודמים"], ["insights", "מאגר תובנות"], ["meet", "הכירו את המנהלים"], ["help", "עזרה הדדית"], ["wins", "הצלחות ושאלת השבוע"], (isStaff() || ME.head) && ["bank", "מרחב הבחירה"], ["games", "משחקים"]]],
   ["ניהול", [isAdmin() && ["people", "מנהלים וקבוצות"], isAdmin() && ["usage", "נתוני שימוש"], isAdmin() && ["settings", "הגדרות וגיבוי"], SUGGEST && isStaff() && ["ideas", "הצעות לשיפור"]]]].map(([t, L]) => [t, L.filter(Boolean)]).filter(x => x[1].length);
 const NAV = () => NAVG().flatMap(x => x[1]);
@@ -211,9 +215,9 @@ const ROUTES = {};
 async function route() {
   if (!ME) return; if (leave) { try { leave(); } catch { } leave = null; }
   const [k = "", ...a] = location.hash.replace(/^#\/?/, "").split("/"), v = $("#v"), my = ++navId; if (!v) return;
-  const allowed = NAV().some(n => n[0] === k) || ["room", "guide", "vote"].includes(k) || (["report", "summary"].includes(k) && isStaff());
+  const allowed = NAV().some(n => n[0] === k) || ["room", "guide", "vote"].includes(k) || (["report", "summary"].includes(k) && isStaff()) || (split() && (k === "work" || (k === "meetings" && isStaff()) || (["reports", "practice"].includes(k) && (isStaff() || ME.head))));
   $$("[data-nav]").forEach(x => { x.classList.toggle("on", x.dataset.nav === k); x.dataset.nav === k ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"); });
-  document.body.className = "p-" + (k || "home");
+  document.body.className = "p-" + (k || (!split() ? "home" : hasHome() ? "front" : "work")) + (split() && (!k || WORK.includes(k) || !hasHome()) ? " clean" : "");
   if (!allowed || !ROUTES[k]) { v.innerHTML = val(h`<p class="empty">הדף לא נמצא, או שאין לכם הרשאה לראות אותו. <a href="#/">לדף הבית</a></p>`); return; }
   v.innerHTML = '<p class="empty">טוען...</p>';
   clearTimeout(route.t); if (!route.q) v.classList.add("enter"); route.q = false; route.t = setTimeout(() => v.classList.remove("enter"), 1800);
@@ -244,7 +248,8 @@ const allConclusions = async () => {
   return { ms, L: L.map(c => { const s = S[c.session_id]; return { ...c, m: ms[at[s.meeting_id]], gid: s.group_id, g: ME.groups[gi(s.group_id)]?.name || "" }; }).sort((a, b) => at[a.m.id] - at[b.m.id] || gi(a.gid) - gi(b.gid) || a.position - b.position) };
 };
 const homeTiles = Q => { const st = isStaff() || ME.head, L = [st && ["practice", "חדר תרגול", "בלי שיישמר דבר"], ["wins", "הצלחות קטנות", "ושאלת השבוע"], ["meet", "הכירו את המנהלים", Q.card ? "ובמה אפשר להתייעץ" : "הכרטיס שלך עוד ריק"], ["help", "עזרה הדדית", "מבקשים ומציעים עצה"], ["past", "מפגשים קודמים", "המסקנות של כל קבוצה"], ["insights", "מאגר תובנות", "חיפוש בכל המסקנות"], ["games", "משחקים", "לשחק ולהדפיס קלפים"], st && ["bank", "מרחב הבחירה", "נקודות מוכנות לשיח"], st && ["guide", "דף הדרכה למנהל חץ", "עמוד אחד להדפסה", "reports"]].filter(Boolean); const x = (k, t, d) => h`${icon(k)}<span><b>${t}</b><small>${d}</small></span>`; return h`<div class="tiles tl" style="--n:${Math.ceil((L.length + 1) / 2)}">${L.map(([k, t, d, i]) => h`<a class="card" href="#/${k}">${x(i || k, t, d)}</a>`)}<button class="card" id="trg">${x("welcome", "סיור קצר באתר", "כל מה שיש כאן")}</button></div>`; };
-ROUTES[""] = async (v, a, live) => {
+ROUTES[""] = (v, a, live) => !split() ? ROUTES.home(v, a, live) : hasHome() ? frontPage(v) : ROUTES.work(v, [], live);
+ROUTES.home = async (v, a, live) => {
   const [ms, ss, ups, C, cost, fbd, hp, V, E, Q] = await Promise.all([q(sb.from("meetings").select("*").eq("status", "open").order("meeting_date")), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status")), rpc("app_upcoming"), allConclusions(), isAdmin() ? rpc("app_costs").catch(() => []) : [], rpc("app_feedback_due"), q(sb.from("help_posts").select("id,kind,domain,body,profile_id").eq("status", "open").order("created_at", { ascending: false }).limit(3)), livelyData(), eventsData(), meetData()]); if (!live()) return;
   const g = Object.fromEntries(ME.groups.map(x => [x.id, x])), mine = ms.flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s })));
   // מפגש שכבר נפתח ומועדו עוד לא עבר נשאר במשבצת השעון, כדי שמבנה הדף לא ישתנה
@@ -260,7 +265,15 @@ ROUTES[""] = async (v, a, live) => {
     ${hp.length > 0 && h`<section class="card"><div class="h-row"><h2>עזרה הדדית</h2><a href="#/help">לכל הפניות</a></div><ul class="lastc">${hp.map(x => h`<li><b>${x.kind === "need" ? "מבקש עזרה" : "מציע עזרה"} · ${x.domain}</b>${x.body.length > 110 ? x.body.slice(0, 110) + "..." : x.body}</li>`)}</ul></section>`}</div>`);
   runCountdowns(); runNews(V.N); countUp(); const quiet = () => { route.q = true; return route(); }; bindQ(V.W, quiet); bindWins(V.C, quiet); bindRsvp(quiet); bindMeet(quiet); bindGreet(E.G, quiet); if (ms.length || ups.some(u => u.meeting_date === today())) watchPoll(live); $("#trg").onclick = () => tour(next, false); if (E.first && !tour.did) { tour.did = true; tour(next, true); } if ($("#fbb")) $("#fbb").onclick = () => feedbackDlg(fbd[0]);
 };
-ROUTES.guide = async v => { v.innerHTML = val(h`<article class="card sheet"><h1>דף הדרכה למנהל חץ</h1><ol class="guide">
+ROUTES.guide = async v => { if (simple()) { v.innerHTML = val(h`${back("work", "לחדר הסדנאות")}<article class="card sheet"><h1>דף הדרכה למנהל חץ</h1><ol class="guide">
+  <li><b>לפני שמתחילים:</b> מחשב נייד בדפדפן Chrome או Edge, מחובר לחשמל, במרכז השולחן. נכנסים עם הטלפון והקוד האישי, ולוחצים "כניסה לחדר".</li>
+  <li><b>נוכחות:</b> מסמנים מי נמצא. אפשר להוסיף אורח, ולתקן עד שהסדנה נסגרת.</li>
+  <li><b>הקלטה:</b> לוחצים "התחלת ההקלטה", מקריאים למשתתפים את ההודעה, ועושים בדיקת קול קצרה.</li>
+  <li><b>השיחה:</b> מניחים את המחשב בצד ומדברים. אין צורך ללחוץ על דבר. לא סוגרים את המחשב ואת הדפדפן. אפשר לעצור את ההקלטה בכל רגע.</li>
+  <li><b>מסקנות:</b> לוחצים "סיום השיחה". אחרי דקה בערך מופיעות הצעות מתוך ההקלטה. קוראים יחד, מתקנים, מוחקים ומאשרים. מומלץ 3 עד 5 מסקנות.</li>
+  <li><b>אין הקלטה?</b> אפשר לקיים את השיחה בלעדיה, ולכתוב את המסקנות לבד.</li>
+  <li><b>אין אינטרנט?</b> ממשיכים כרגיל. הכול נשמר במחשב ונשלח כשהחיבור חוזר. לא סוגרים את הדף עד שמופיע "נשמר".</li>
+  <li><b>פרטיות:</b> בלי שמות של תלמידים, אנשי צוות או הורים, ובלי פרטים מזהים.</li></ol></article><p class="center noprint"><button class="btn main" data-print>הדפסה</button></p>`); return; } v.innerHTML = val(h`<article class="card sheet"><h1>דף הדרכה למנהל חץ</h1><ol class="guide">
   <li><b>נכנסים:</b> טלפון וקוד אישי, ואז "כניסה לחדר הקבוצה". מומלץ מחשב נייד בדפדפן Chrome או Edge, מחובר לחשמל.</li>
   <li><b>נוכחות:</b> מסמנים לכל אחד נוכח או נעדר. אפשר להוסיף אורח, ולתקן עד שהמפגש נסגר.</li>
   <li><b>מה קרה מאז:</b> קוראים את המסקנות מהמפגש הקודם, ושואלים מה קרה בינתיים.</li>
@@ -420,7 +433,7 @@ const recSetup = () => new Promise(res => {
   };
 });
 // פס קבוע בתחתית, כשעוברים לדף אחר באמצע הקלטה
-function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !== "#/room/" + Rec.sid; if (!show) { if (b) b.remove(); return; } if (!b) { b = document.createElement("a"); b.id = "recbar"; b.className = "noprint"; document.body.append(b); } b.href = "#/room/" + Rec.sid; b.textContent = "ההקלטה פועלת. חזרה לחדר הקבוצה"; }
+function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !== "#/room/" + Rec.sid; if (!show) { if (b) b.remove(); return; } if (!b) { b = document.createElement("a"); b.id = "recbar"; b.className = "noprint"; document.body.append(b); } b.href = "#/room/" + Rec.sid; b.textContent = "ההקלטה פועלת. חזרה לחדר"; }
 addEventListener("rec", recBar); addEventListener("hashchange", recBar);
 addEventListener("beforeunload", e => { if (Rec.on) { e.preventDefault(); e.returnValue = ""; } });
 const mmss = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
@@ -512,7 +525,7 @@ ROUTES.room = async (v, [sid], live) => {
     if (!R || !R.s) { v.innerHTML = '<p class="empty">הדיון לא נמצא.</p>'; return; }
     if (!R.att) { v.innerHTML = val(h`<section class="card center"><h2>${R.g.name || "חדר הקבוצה"}</h2><p>${!leads(R.s) ? T.texts.not_leader : T.texts.meeting_not_open}</p><a class="btn main" href="#/">לדף הבית</a></section>`); return; }
     const st = R.s.status;
-    v.innerHTML = val(h`<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${stBadge("session", st)}</div></div>
+    v.innerHTML = val(h`${simple() && !PRACT && st !== "active" && back("work", "לחדר הסדנאות")}<div class="roomhead"><div><p class="eyebrow">${R.m.title} · ${fmtDate(R.m.meeting_date)}</p><h1>${R.g.name}</h1></div><div class="row"><span class="sv s-${Q.state}" id="sv" role="status">${NET[Q.state]}</span>${simple() ? h`<span class="badge">${SST[st]}</span>` : stBadge("session", st)}</div></div>
       <div id="rec"></div><div id="att"></div><div id="body"></div>`);
     attendance(st === "pending"); recPanel(); clearInterval(aiT); ({ pending, active, concluding, done })[st]();
   }
@@ -525,11 +538,11 @@ ROUTES.room = async (v, [sid], live) => {
     const box = $("#rec"); if (!box || !R.s || !R.att) return; const on = Rec.on && Rec.sid === sid; if (on && R.s.recording_status !== Rec.st) { R.s.recording_status = Rec.st || "recording"; keep(); }
     if (R.s.status !== "active" || ending) { box.innerHTML = ""; return; }
     if (on) { const w = { on: "התמלול החי פועל", connecting: "מתחבר לתמלול. בינתיים ההקלטה נשמרת", waiting: "אין אינטרנט. ההקלטה נשמרת במחשב, ותתומלל כשהחיבור יחזור", fallback: "התמלול החי אינו זמין. התמלול יתקבל מתוך ההקלטה, באיחור של כמה דקות", off: "" }[Rec.live], was = $("details", box);
-      box.innerHTML = val(h`<section class="card recon"><div class="row"><span class="dot ${Rec.live === "waiting" ? "w" : ""}"></span><b>${T.statuses.recording[Rec.st || "recording"]}</b><span class="hint grow" role="status">${w}</span><div class="meter sm"><i id="lv"></i></div><button class="btn sm" id="rx">עצירת ההקלטה</button></div><p class="warn">${T.texts.recording_warning}</p>${Rec.text.length > 0 && h`<details ${new Raw(was && was.open ? "open" : "")}><summary>מה נקלט עד עכשיו</summary><div class="live">${Rec.text.slice(-6).map(x => h`<p><b>${x.s}</b> ${x.b}</p>`)}</div></details>`}</section>`);
-      $("#rx").onclick = async () => { if (!await ask("לעצור את ההקלטה? הדיון ימשיך כרגיל, ומה שהוקלט עד עכשיו יישמר.", "עצירה")) return; await halt(); }; return; }
+      box.innerHTML = val(h`<section class="card recon"><div class="row"><span class="dot ${Rec.live === "waiting" ? "w" : ""}"></span><b>${T.statuses.recording[Rec.st || "recording"]}</b><span class="hint grow" role="status">${w}</span><div class="meter sm"><i id="lv"></i></div><button class="btn sm" id="rx">עצירת ההקלטה</button></div><p class="warn">${T.texts.recording_warning}</p>${!simple() && Rec.text.length > 0 && h`<details ${new Raw(was && was.open ? "open" : "")}><summary>מה נקלט עד עכשיו</summary><div class="live">${Rec.text.slice(-6).map(x => h`<p><b>${x.s}</b> ${x.b}</p>`)}</div></details>`}</section>`);
+      $("#rx").onclick = async () => { if (!await ask("לעצור את ההקלטה? השיחה תמשיך כרגיל, ומה שהוקלט עד עכשיו יישמר.", "עצירה")) return; await halt(); }; return; }
     if (!canRec()) { box.innerHTML = recorded() && !recOk() ? val(h`<p class="note">הדפדפן הזה אינו תומך בהקלטה. מומלץ Chrome או Edge.</p>`) : ""; return; }
     const cut = recorded() && R.s.recording_status !== "stopped";
-    box.innerHTML = val(h`<p class="note row"><span class="grow">${cut ? "ההקלטה אינה פועלת כרגע. מה שהוקלט עד עכשיו נשמר." : recorded() ? T.statuses.recording.stopped : "הדיון מתקיים בלי הקלטה."}</span><button class="btn sm ${cut ? "main" : ""}" id="rg">${recorded() ? "המשך ההקלטה" : T.buttons.start_recording}</button></p>`);
+    box.innerHTML = val(h`<p class="note row"><span class="grow">${cut ? "ההקלטה אינה פועלת כרגע. מה שהוקלט עד עכשיו נשמר." : recorded() ? T.statuses.recording.stopped : simple() ? "השיחה מתקיימת בלי הקלטה." : "הדיון מתקיים בלי הקלטה."}</span><button class="btn sm ${cut ? "main" : ""}" id="rg">${recorded() ? "המשך ההקלטה" : T.buttons.start_recording}</button></p>`);
     $("#rg").onclick = async () => { if (Rec.stopping) await Rec.stopping; if (cut) { try { begin(await Rec.mic()); } catch (e) { console.error(e); toast(T.texts.mic_help, true); } } else record(); };
     // אחרי רענון ממשיכים לבד, אם הדפדפן כבר אישר את המיקרופון
     if (cut && !tried && !Rec.on) { tried = true; Rec.mic().then(s => { if (live() && R.s.status === "active" && !Rec.on) begin(s); else s.getTracks().forEach(t => t.stop()); }).catch(e => console.error("resume", e)); }
@@ -539,7 +552,7 @@ ROUTES.room = async (v, [sid], live) => {
   function attendance(open) {
     const box = $("#att"), was = $("details", box); const o = was ? was.open : open;
     const find = id => R.att.find(a => a.profile_id === id);
-    box.innerHTML = val(h`<details class="card" ${new Raw(o ? "open" : "")}><summary><b>נוכחות</b> <span class="cnt">${present().length} נוכחים מתוך ${people().length} חברי הקבוצה</span></summary>
+    box.innerHTML = val(h`<details class="card" ${new Raw(o ? "open" : "")}><summary><b>${simple() ? "מי נמצא?" : "נוכחות"}</b> <span class="cnt">${present().length} נוכחים מתוך ${people().length} חברי הקבוצה</span></summary>
       ${!R.mem.length && h`<p class="note">עוד לא שויכו מנהלים לקבוצה הזו. אפשר להוסיף אורחים בשם חופשי.</p>`}
       <ul class="att">${people().map(id => { const a = find(id); return h`<li><span><b>${nm(id)}</b><small>${P[id]?.institution}</small></span><span class="seg" role="group" aria-label="נוכחות של ${nm(id)}"><button data-p="${id}" data-v="1" aria-pressed="${!!(a && a.present)}">נוכח</button><button data-p="${id}" data-v="0" aria-pressed="${!!(a && !a.present)}">נעדר</button></span></li>`; })}
       ${R.att.filter(a => a.guest_name).map(a => h`<li><span><b>${a.guest_name}</b><small>אורח</small></span><button class="btn sm" data-dg="${a.id}">הסרה</button></li>`)}</ul>
@@ -553,8 +566,8 @@ ROUTES.room = async (v, [sid], live) => {
   let refreshPeople = () => { };
   function pending() {
     refreshPeople = () => { }; const p = R.prev;
-    $("#body").innerHTML = val(h`${p && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => { const L = (p.cmt || []).filter(x => x.conclusion_id === c.id); return h`<li>${c.body}${L.length > 0 && h`<ul class="cmts">${L.map(x => commitLine(x, true))}</ul>`}</li>`; })}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
-      ${agendaView(R.m) && h`<details class="card"><summary><b>סדר היום</b></summary>${agendaView(R.m)}</details>`}<section class="card center"><p>אחרי סימון הנוכחות, מתחילים.</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">הכנת ההקלטה והתחלה</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">מתחילים את הדיון</button>`}</section>`);
+    $("#body").innerHTML = val(h`${p && !simple() && h`<section class="card"><p class="eyebrow">מהמפגש הקודם · ${fmtDate(p.m.meeting_date)}</p><h2>${T.texts.what_happened_since}</h2><ol class="concl">${p.c.map(c => { const L = (p.cmt || []).filter(x => x.conclusion_id === c.id); return h`<li>${c.body}${L.length > 0 && h`<ul class="cmts">${L.map(x => commitLine(x, true))}</ul>`}</li>`; })}</ol>${p.ch.length > 0 && h`<h3>מה המציגים לקחו</h3><ul>${p.ch.map(c => h`<li><b>${nm(c.presenter_id)}</b>${c.title && ` (${c.title})`}: ${c.takeaway}</li>`)}</ul>`}</section>`}
+      ${!simple() && agendaView(R.m) && h`<details class="card"><summary><b>סדר היום</b></summary>${agendaView(R.m)}</details>`}<section class="card center"><p>${simple() ? "סימנתם מי נמצא? אפשר להתחיל." : "אחרי סימון הנוכחות, מתחילים."}</p>${canRec() ? h`<div class="row mid"><button class="btn gold big" id="gr">${simple() ? "התחלת ההקלטה" : "הכנת ההקלטה והתחלה"}</button><button class="btn" id="go">${T.buttons.continue_without}</button></div>` : h`${R.m.recording_enabled && h`<p class="note">${svc && svc.stt && !recOk() ? "הדפדפן הזה אינו תומך בהקלטה. כדי להקליט, פתחו את האתר ב-Chrome או ב-Edge." : "ההקלטה אינה זמינה כרגע. אפשר לקיים את הדיון בלעדיה, ולהקליד את המסקנות."}</p>`}<button class="btn gold big" id="go">${simple() ? "התחלת השיחה" : "מתחילים את הדיון"}</button>`}</section>`);
     $$("[data-cr]").forEach(b => b.onclick = () => { const x = p.cmt.find(y => y.id === b.dataset.cr), r = x.result === b.dataset.v ? null : b.dataset.v; x.result = r; keep(); Q.add({ k: "upd", t: "commitments", id: x.id, v: { result: r } }); pending(); });
     if ($("#gr")) $("#gr").onclick = async () => { if (!present().length && !await ask("עוד לא סומן אף נוכח. להתחיל בכל זאת?", "להתחיל")) return; const stream = await recSetup(); if (!stream) return; go(); begin(stream); };
     const go = () => { R.s.status = "active"; R.pickAt = new Date().toISOString(); Q.add({ k: "rpc", n: "app_start_session", a: { p_session: sid }, want: "active" }); draw(); };
@@ -567,7 +580,15 @@ ROUTES.room = async (v, [sid], live) => {
   }
   const bar = n => h`<ol class="stages">${stagesOf(R.m).map((s, i) => h`<li class="${i + 1 === n ? "on" : i + 1 < n ? "past" : ""}" ${new Raw(i + 1 === n ? 'aria-current="step"' : "")}><b>${i + 1}</b>${s.name}</li>`)}</ol>`;
   const clock = () => h`<div class="clock"><small id="clockl">נותרו</small><span id="clock" dir="ltr">0:00</span></div>`;
+  // חדר נקי: בזמן השיחה אין שלבים ואין מה ללחוץ. כל השיחה נרשמת כאתגר אחד, כדי שהסיכום האוטומטי יקרא את כולה
+  function talk() {
+    if (!R.ch.length && !VIEW) { const c = { id: uid(), session_id: sid, position: 1, source: "desk", title: "", stage_times: {} }; R.ch.push({ ...c, spoken_ids: [], takeaway: "", presenter_id: null }); Q.add({ k: "ins", t: "challenges", v: c }); upS({ current_challenge_id: c.id, current_stage: 2 }); keep(); }
+    refreshPeople = () => { };
+    $("#body").innerHTML = val(h`<section class="card center talk"><h2>השיחה שלכם</h2><p>אפשר להניח את המחשב בצד. אין צורך ללחוץ על דבר עד הסוף.</p><button class="btn main big" id="en">סיום השיחה</button></section>`);
+    $("#en").onclick = async () => { if (await ask("לסיים את השיחה ולעבור למסקנות?", "סיום השיחה")) finish(); };
+  }
   function active() {
+    if (simple()) return talk();
     const c = cur(); if (!c || R.s.current_stage == null) return choose();
     const n = R.s.current_stage, S = stagesOf(R.m), s = S[n - 1], no = c.position;
     $("#body").innerHTML = val(h`<section class="card stage">${bar(n)}<div class="sh"><div><p class="eyebrow">אתגר ${no}${c.title && ": " + c.title}</p><h2>שלב ${n}: ${s.name}</h2><p class="instr">${s.instruction}</p></div>${clock()}</div>
@@ -659,7 +680,7 @@ ROUTES.room = async (v, [sid], live) => {
       <ol class="edit">${R.con.map((c, i) => h`<li><textarea data-c="${c.id}" rows="2" maxlength="400" aria-label="מסקנה ${i + 1}">${c.body}</textarea><span class="mv"><button class="btn sm" data-up="${i}" aria-label="העלאה" ${new Raw(i ? "" : "disabled")}>▲</button><button class="btn sm" data-dw="${i}" aria-label="הורדה" ${new Raw(i < R.con.length - 1 ? "" : "disabled")}>▼</button><button class="btn sm" data-rm="${i}">מחיקה</button></span></li>`)}</ol>
       ${R.con.length < 5 && h`<button class="btn sm" id="ad">הוספת מסקנה</button>`}
       ${tk.length > 0 && h`<div class="help"><h3>מה המציגים לקחו בדיון הזה</h3><ul>${tk.map((c, i) => h`<li>${c.takeaway} <button class="lnk" data-tk="${c.id}">הוספה כמסקנה</button></li>`)}</ul></div>`}
-      <div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn gold big" id="ok">${T.buttons.approve}</button></div></section>`);
+      <div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn gold big" id="ok">${simple() ? "אישור המסקנות" : T.buttons.approve}</button></div></section>`);
     const sync = c => { const b = c.body.trim(); if (c.nw && b) { c.nw = false; Q.add({ k: "ins", t: "conclusions", v: { id: c.id, session_id: sid, position: c.position, body: b } }); } else if (!c.nw && b) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { body: b, position: c.position } }); else if (!c.nw) { c.nw = true; Q.add({ k: "del", t: "conclusions", id: c.id }); const n = uid(), el = $(`[data-c="${c.id}"]`); c.id = n; if (el) el.dataset.c = n; } keep(); };
     const re = f => { flushPend(); pend = []; R.con.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; if (!c.nw) Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } }); keep(); concluding(f); };
     $$("textarea[data-c]").forEach((t, i) => { const c = R.con[i], d = deb(() => sync(c)); t.oninput = () => { c.body = t.value; keep(); d(); }; });
@@ -672,15 +693,15 @@ ROUTES.room = async (v, [sid], live) => {
     if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid)); if (R.prop) { aiStep(); aiT = setInterval(aiStep, 3000); }
     if (focus != null) { const t = $$("textarea[data-c]")[focus]; if (t) t.focus(); }
     $("#ok").onclick = async () => { flushPend(); const full = R.con.filter(c => c.body.trim()); if (!full.length) return toast("כתבו לפחות מסקנה אחת", true);
-      if (!await ask(full.length < 3 ? `נכתבו ${full.length === 1 ? "מסקנה אחת" : "2 מסקנות"}. ${T.texts.conclusions_recommended}. לשלוח בכל זאת?` : "לאשר ולשלוח את המסקנות למליאה?", "אישור ושליחה")) return;
+      if (!await ask(full.length < 3 ? `נכתבו ${full.length === 1 ? "מסקנה אחת" : "2 מסקנות"}. ${T.texts.conclusions_recommended}. ${simple() ? "לאשר" : "לשלוח"} בכל זאת?` : simple() ? "לאשר את המסקנות?" : "לאשר ולשלוח את המסקנות למליאה?", simple() ? "אישור" : "אישור ושליחה")) return;
       R.con = full; full.forEach((c, i) => { if (c.position !== i + 1) { c.position = i + 1; Q.add({ k: "upd", t: "conclusions", id: c.id, v: { position: i + 1 } }); } c.status = "approved"; }); R.s.status = "done"; Q.add({ k: "rpc", n: "app_approve_conclusions", a: { p_session: sid }, want: "done" }); if (recorded()) setTimeout(() => ai({ action: "cleanup" }).catch(() => { }), 8000); draw(); scrollTo(0, 0); };
   }
   function done() {
     refreshPeople = () => { };
-    $("#body").innerHTML = val(h`<section class="card"><h2>המסקנות אושרו ונשלחו למליאה</h2><ol class="concl">${R.con.map(c => { const L = (R.cmt = R.cmt || []).filter(x => x.conclusion_id === c.id), F = people().filter(id => R.mem.includes(id) && !L.some(x => x.profile_id === id)); return h`<li>${c.body}<div class="try">${L.map(x => h`<span class="chip">${nm(x.profile_id)}<button data-xm="${x.id}" aria-label="הסרת ${nm(x.profile_id)}">×</button></span>`)}${F.length > 0 && h`<select data-am="${c.id}" aria-label="מי מנסה את מסקנה ${c.position}"><option value="">${L.length ? "ועוד מי?" : "מי מנסה את זה?"}</option>${F.map(id => h`<option value="${id}">${nm(id)}</option>`)}</select>`}</div></li>`; })}</ol><p class="hint">מי שמסומן יופיע במפגש הבא ב"מה קרה מאז", והשם גלוי רק לקבוצה ולמפקח.</p><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p><div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
+    $("#body").innerHTML = val(h`<section class="card"><h2>${simple() ? "המסקנות אושרו" : "המסקנות אושרו ונשלחו למליאה"}</h2><ol class="concl">${R.con.map(c => { const L = (R.cmt = R.cmt || []).filter(x => x.conclusion_id === c.id), F = people().filter(id => R.mem.includes(id) && !L.some(x => x.profile_id === id)); if (simple()) return h`<li>${c.body}</li>`; return h`<li>${c.body}<div class="try">${L.map(x => h`<span class="chip">${nm(x.profile_id)}<button data-xm="${x.id}" aria-label="הסרת ${nm(x.profile_id)}">×</button></span>`)}${F.length > 0 && h`<select data-am="${c.id}" aria-label="מי מנסה את מסקנה ${c.position}"><option value="">${L.length ? "ועוד מי?" : "מי מנסה את זה?"}</option>${F.map(id => h`<option value="${id}">${nm(id)}</option>`)}</select>`}</div></li>`; })}</ol>${simple() ? h`<p class="hint">תודה. אפשר לתקן עד שהסדנה נסגרת.</p>` : h`<p class="hint">מי שמסומן יופיע במפגש הבא ב"מה קרה מאז", והשם גלוי רק לקבוצה ולמפקח.</p><p class="hint">אפשר לתקן עד שהמפגש נסגר. בזמן התיקון המסקנות אינן מוצגות במליאה.</p>`}<div class="row end">${recorded() && h`<button class="btn" id="tr">הצגת התמלול</button>`}<button class="btn" id="ro">${T.buttons.reopen}</button></div></section>`);
     if ($("#tr")) $("#tr").onclick = e => busy(e.target, () => showTranscript(sid));
     $$("[data-am]").forEach(s => s.onchange = () => { if (!s.value) return; const x = { id: uid(), conclusion_id: s.dataset.am, profile_id: s.value }; R.cmt.push({ ...x, due: null, result: null }); keep(); Q.add({ k: "ins", t: "commitments", v: x }); done(); }); $$("[data-xm]").forEach(b => b.onclick = () => { R.cmt = R.cmt.filter(x => x.id !== b.dataset.xm); keep(); Q.add({ k: "del", t: "commitments", id: b.dataset.xm }); done(); });
-    $("#ro").onclick = async () => { if (!await ask("לפתוח את המסקנות לתיקון? הן יוסרו מהמליאה עד לאישור חוזר.", T.buttons.reopen)) return; R.s.status = "concluding"; R.con.forEach(c => c.status = "draft"); Q.add({ k: "rpc", n: "app_reopen_conclusions", a: { p_session: sid }, want: "concluding" }); draw(); };
+    $("#ro").onclick = async () => { if (!await ask(simple() ? "לפתוח את המסקנות לתיקון? הן יוסתרו עד לאישור חוזר." : "לפתוח את המסקנות לתיקון? הן יוסרו מהמליאה עד לאישור חוזר.", T.buttons.reopen)) return; R.s.status = "concluding"; R.con.forEach(c => c.status = "draft"); Q.add({ k: "rpc", n: "app_reopen_conclusions", a: { p_session: sid }, want: "concluding" }); draw(); };
   }
   draw(); Q.flush();
   const lv = setInterval(() => { const i = $("#lv"); if (i) i.style.width = Rec.level * 100 + "%"; }, 150), lo = leave; leave = () => { clearInterval(lv); lo(); };
@@ -781,7 +802,7 @@ ROUTES.reports = async (v, a, live) => {
   const rows = reg.flatMap(g => ME.members.filter(m => m.group_id === g.id).map(m => ({ g: g.name, id: m.profile_id }))).sort((x, y) => x.g.localeCompare(y.g, "he", { numeric: true }) || nm(x.id).localeCompare(nm(y.id), "he"));
   const cell = (id, m) => { const x = at.find(y => y.profile_id === id && S[y.session_id]?.meeting_id === m.id); return x ? x.present ? "נוכח" : "נעדר" : ""; };
   const head = ["קבוצה", "שם", "מוסד", ...use.map(m => `${m.title} ${fmtDate(m.meeting_date)}`)], body = rows.map(r => [r.g, nm(r.id), P[r.id]?.institution, ...use.map(m => cell(r.id, m))]);
-  v.innerHTML = val(h`<div class="h-row"><h1>דוח נוכחות</h1><div class="row noprint"><button class="btn" id="cs">הורדה לאקסל</button><button class="btn" data-print>הדפסה</button></div></div><p class="hint">מפגשי ניסיון אינם נכללים. תא ריק פירושו שלא סומן.</p>
+  v.innerHTML = val(h`${split() && back("work", "לחדר הסדנאות")}<div class="h-row"><h1>דוח נוכחות</h1><div class="row noprint"><button class="btn" id="cs">הורדה לאקסל</button><button class="btn" data-print>הדפסה</button></div></div><p class="hint">מפגשי ניסיון אינם נכללים. תא ריק פירושו שלא סומן.</p>
     ${rows.length ? h`<div class="card scroll"><table><thead><tr>${head.map(x => h`<th>${x}</th>`)}</tr></thead><tbody>${body.map(r => h`<tr>${r.map(c => h`<td class="${c === "נעדר" ? "abs" : ""}">${c}</td>`)}</tr>`)}</tbody></table></div>` : h`<p class="empty">עוד לא שויכו מנהלים לקבוצות.</p>`}`);
   $("#cs").onclick = () => download("נוכחות.csv", csv([head, ...body]), "text/csv");
 };
@@ -827,9 +848,9 @@ ROUTES.report = async (v, [id], live) => {
   const D = await meetingData(m), ids = D.L.map(x => x.s.id), at = ids.length ? await q(sb.from("attendance").select("session_id,profile_id,guest_name,present").in("session_id", ids)) : []; if (!live()) return;
   const of = x => at.filter(y => y.session_id === x.s.id), pr = at.filter(y => y.present).length, ab = x => of(x).filter(y => !y.present).map(y => nm(y.profile_id)).filter(Boolean), done = D.L.filter(x => x.c.length).length;
   const text = () => [`דוח מפגש: ${m.title}`, [fmtDate(m.meeting_date), m.place, m.topic].filter(Boolean).join(" · "), `נכחו ${pr}. ${done} מתוך ${D.L.length} קבוצות אישרו מסקנות.`, ...(D.th.length ? ["", "קווים משותפים:", ...D.th.map((c, i) => `${i + 1}. ${c.body}`)] : []), ...D.L.filter(x => x.c.length).flatMap(x => ["", x.g + ":", ...x.c.map((c, i) => `${i + 1}. ${c.body}`)])].join("\n");
-  v.innerHTML = val(h`<style>@page{size:A4;margin:11mm}</style><div class="h-row noprint"><p><a href="#/past/${m.id}">למסקנות המלאות</a></p><div class="row"><button class="btn" id="rc">העתקה כטקסט</button><button class="btn main" data-print>הדפסה</button></div></div>
+  v.innerHTML = val(h`<style>@page{size:A4;margin:11mm}</style><div class="h-row noprint">${split() ? back("work/" + m.id, "חזרה לסדנה") : h`<p><a href="#/past/${m.id}">למסקנות המלאות</a></p>`}<div class="row"><button class="btn" id="rc">העתקה כטקסט</button><button class="btn main" data-print>הדפסה</button></div></div>
     <article class="card sheet rep"><header><div><p class="eyebrow">דוח מפגש</p><h1>${m.title}</h1><p>${fmtDate(m.meeting_date)}${m.place && " · " + m.place}${m.topic && " · " + m.topic}</p></div><img src="logo.webp" alt="משרד החינוך, מחוז חרדי"></header>
-    <div class="nums"><div><b>${pr}</b>נוכחים</div><div><b>${done}/${D.L.length}</b>קבוצות שאישרו מסקנות</div><div><b>${D.L.reduce((n, x) => n + x.ch.length, 0)}</b>אתגרים שנדונו</div></div>
+    <div class="nums"><div><b>${pr}</b>נוכחים</div><div><b>${done}/${D.L.length}</b>קבוצות שאישרו מסקנות</div>${!simple() && h`<div><b>${D.L.reduce((n, x) => n + x.ch.length, 0)}</b>אתגרים שנדונו</div>`}</div>
     ${D.th.length > 0 && h`<section class="rth"><h2>${T.buttons.themes}</h2><ol>${D.th.map(c => h`<li>${c.body}</li>`)}</ol></section>`}
     <div class="rcols">${D.L.map(x => h`<section><h3>${x.g}</h3><p class="hint">${nm(x.s.leader_id)}${nm(x.s.leader_id) && " · "}נכחו ${of(x).filter(y => y.present).length}${ab(x).length > 0 && `. נעדרו: ${ab(x).join(", ")}`}</p>${x.ch.some(c => c.title) && h`<p><b>נדון:</b> ${x.ch.map(c => c.title).filter(Boolean).join(", ")}</p>`}${x.c.length ? h`<ol>${x.c.map(c => h`<li>${c.body}</li>`)}</ol>` : h`<p>לא אושרו מסקנות.</p>`}</section>`)}</div></article>`);
   $("#rc").onclick = () => copy(text());
@@ -941,7 +962,7 @@ async function practiceRoom() {
     prev: { m: { title: "מפגש לדוגמה", meeting_date: "2026-11-10" }, c: [{ id: id(9), body: "משתפים את ההורים בהצלחה אחת בכל שבוע, עוד לפני שמדברים על הקושי." }], ch: [], cmt: [{ id: id(7), conclusion_id: id(9), profile_id: id(0), due: null, result: null }] } };
 }
 ROUTES.practice = async (v, a, live) => {
-  v.innerHTML = val(h`<div class="note prac noprint"><b>חדר תרגול.</b> זה בדיוק החדר שיהיה במפגש, עם קבוצה לדוגמה. אפשר ללחוץ על הכול, ושום דבר לא נשמר ולא נשלח. <span class="row"><button class="btn sm" id="prr">להתחיל מחדש</button><button class="btn sm" id="prm">בדיקת מיקרופון</button><a class="btn sm" href="#/guide">דף ההדרכה</a></span></div><div id="pv1"></div>`);
+  v.innerHTML = val(h`${split() && back("work", "לחדר הסדנאות")}<div class="note prac noprint"><b>${split() ? "התנסות." : "חדר תרגול."}</b> זה בדיוק החדר שיהיה ${split() ? "בסדנה" : "במפגש"}, עם קבוצה לדוגמה. אפשר ללחוץ על הכול, ושום דבר לא נשמר ולא נשלח. <span class="row"><button class="btn sm" id="prr">להתחיל מחדש</button><button class="btn sm" id="prm">בדיקת מיקרופון</button><a class="btn sm" href="#/guide">דף ההדרכה</a></span></div><div id="pv1"></div>`);
   $("#prr").onclick = route; $("#prm").onclick = async () => { const s = await recSetup(); if (s) { s.getTracks().forEach(t => t.stop()); toast("המיקרופון עובד. בתרגול לא מקליטים"); } };
   PRACT = true; try { await ROUTES.room($("#pv1"), ["practice"], live); } finally { if (!live()) PRACT = false; } const o = leave; leave = () => { PRACT = false; if (o) o(); };
 };
@@ -1112,11 +1133,70 @@ ROUTES.meet = async (v, a, live) => {
   draw();
 };
 
+// חדר הסדנאות: נוכחות, הקלטה ומסקנות בלבד. שאר האתר נמצא ב"בית המנהלים"
+const WST = { draft: "מתוכננת", open: "פתוחה עכשיו", closed: "הסתיימה" }, SST = { pending: "עוד לא התחילה", active: "השיחה מתקיימת", concluding: "כותבים מסקנות", done: "המסקנות אושרו" };
+const wBadge = s => h`<span class="badge b-${s}">${WST[s]}</span>`, back = (u, t) => h`<p class="wback noprint"><a href="#/${u}">${t}</a></p>`;
+const wWhen = m => [new Date(m.meeting_date + "T12:00:00").toLocaleDateString("he-IL", { weekday: "long" }), fmtDate(m.meeting_date)].join(", ") + (m.start_time ? ` בשעה ${m.start_time.slice(0, 5)}` : "") + (m.place ? " · " + m.place : "");
+const wPeople = n => n === 1 ? "נוכח אחד" : `${n} נוכחים`;
+function frontPage(v) {
+  v.innerHTML = val(h`<header class="hello center"><h1>${greet()}, ${nm(ME.id)}</h1><p>${hebDate()}</p></header>
+    <div class="doors"><a class="door main" href="#/work">${icon("people")}<b>חדר הסדנאות</b><span>נוכחות, הקלטה ומסקנות</span></a><a class="door" href="#/home">${icon("")}<b>בית המנהלים</b><span>ידע, שיתוף וכלים לעבודה</span></a></div>`);
+}
+ROUTES.work = async (v, [id], live) => {
+  if (id && isStaff()) return workOne(v, id, live);
+  const [ms, ss, ups] = await Promise.all([q(sb.from("meetings").select("*").order("meeting_date", { ascending: false }).limit(60)), q(sb.from("sessions").select("id,meeting_id,group_id,leader_id,status")), rpc("app_upcoming")]);
+  const can = isStaff() || ME.head, my = ME.members.filter(m => m.profile_id === ME.id).map(m => m.group_id), L = isStaff() ? ms : ms.filter(m => m.status !== "draft"), ids = ss.filter(s => L.some(m => m.id === s.meeting_id) && (isStaff() || my.includes(s.group_id))).map(s => s.id);
+  const [at, cs] = ids.length ? await Promise.all([can ? q(sb.from("attendance").select("session_id,present").in("session_id", ids).eq("present", true).limit(10000)) : [], isStaff() ? [] : q(sb.from("conclusions").select("session_id,body,position").in("session_id", ids).eq("status", "approved").order("position"))]) : [[], []]; if (!live()) return;
+  const mine = ms.filter(m => m.status === "open").flatMap(m => ss.filter(s => s.meeting_id === m.id && leads(s)).map(s => ({ m, s }))), gn = i => ME.groups.find(g => g.id === i)?.name || "", next = ups[0], rest = L.filter(m => isStaff() || !mine.some(x => x.m.id === m.id));
+  const row = m => { const S = ss.filter(s => s.meeting_id === m.id && ids.includes(s.id)), n = at.filter(x => S.some(s => s.id === x.session_id)).length, d = S.filter(s => s.status === "done").length, C = cs.filter(c => S.some(s => s.id === c.session_id));
+    const sub = h`<small>${wWhen(m)}</small>${can && m.status !== "draft" && h`<small>${n > 0 ? wPeople(n) : "עוד לא סומנה נוכחות"}${isStaff() && ` · ${d} מתוך ${S.length} קבוצות אישרו מסקנות`}</small>`}`;
+    return isStaff() ? h`<li><a class="card wk" href="#/work/${m.id}"><div><h3>${meetTitle(m)}</h3>${sub}</div>${wBadge(m.status)}</a></li>` : h`<li class="card"><div class="wk"><div><h3>${meetTitle(m)}</h3>${sub}</div>${wBadge(m.status)}</div>${C.length > 0 && h`<h4>מה הסקנו</h4><ol class="concl">${C.map(c => h`<li>${c.body}</li>`)}</ol>`}</li>`; };
+  v.innerHTML = val(h`${hasHome() && back("", "למסך הפתיחה")}<div class="h-row"><h1>חדר הסדנאות</h1>${isStaff() && h`<a class="btn main" href="#/meetings/new">סדנה חדשה</a>`}</div>
+    ${mine.map(({ m, s }) => h`<section class="card hero"><div><p class="eyebrow">${m.title} · ${fmtDate(m.meeting_date)}</p><h2>${gn(s.group_id)}</h2><p>${SST[s.status]}</p></div><a class="btn gold big" href="#/room/${s.id}">${s.status === "done" ? "למסקנות" : "כניסה לחדר"}</a></section>`)}
+    ${!mine.length && !isStaff() && !L.some(m => m.status === "open") && h`<section class="card center wnext">${next ? h`<p class="eyebrow">הסדנה הבאה</p><h2>${next.title}</h2><p>${wWhen(next)}</p>${ME.head && h`<p class="hint">החדר ייפתח כאן ביום הסדנה.</p>`}` : h`<h2>אין כרגע סדנה פתוחה</h2><p>כשתיפתח סדנה, היא תופיע כאן.</p>`}</section>`}
+    ${rest.length > 0 ? h`${!isStaff() && h`<h2>${mine.length ? "סדנאות קודמות" : "סדנאות"}</h2>`}<ul class="items wl">${rest.map(row)}</ul>` : isStaff() && !L.length && h`<p class="empty">עוד אין סדנאות.</p>`}
+    ${can && h`<p class="center wlinks"><a href="#/practice">התנסות בחדר, בלי לשמור</a><a href="#/reports">דוח נוכחות</a></p>`}`);
+};
+async function workOne(v, id, live) {
+  const m = await q(sb.from("meetings").select("*").eq("id", id).maybeSingle()); if (!live()) return;
+  if (!m) { v.innerHTML = val(h`${back("work", "לכל הסדנאות")}<p class="empty">הסדנה לא נמצאה.</p>`); return; }
+  v.innerHTML = val(h`${back("work", "לכל הסדנאות")}<div class="h-row"><div><h1>${meetTitle(m)}</h1><p>${wWhen(m)}</p></div>${wBadge(m.status)}</div>
+    <div class="row wact">${m.status === "draft" ? h`<button class="btn gold big" data-go="open">פתיחת הסדנה</button>` : m.status === "open" ? h`<button class="btn" data-go="closed">סגירת הסדנה</button>` : isAdmin() && h`<button class="btn" data-go="open">פתיחה מחדש</button>`}<a class="btn" href="#/meetings/${id}">פרטים ועריכה</a>${m.status !== "draft" && h`<a class="btn" href="#/report/${id}">סיכום להדפסה</a>`}</div>
+    <p class="hint">${m.recording_enabled ? "אפשר להקליט בסדנה הזו." : "ההקלטה כבויה בסדנה הזו. אפשר להפעיל אותה בפרטים ועריכה."}${m.status === "draft" ? " אחרי הפתיחה מנהלי החץ יכולים להיכנס לחדרים." : ""}</p><div id="wg"></div>`);
+  let ss = [];
+  const f = async () => {
+    ss = await q(sb.from("sessions").select("id,group_id,leader_id,status,recording_status").eq("meeting_id", id)); const ids = ss.map(s => s.id);
+    const [at, cs] = ids.length ? await Promise.all([q(sb.from("attendance").select("session_id,profile_id,guest_name,present").in("session_id", ids).limit(5000)), q(sb.from("conclusions").select("session_id,body,position").in("session_id", ids).eq("status", "approved").order("position"))]) : [[], []]; if (!live()) return;
+    const pos = s => ME.groups.findIndex(g => g.id === s.group_id), who = (s, p) => at.filter(a => a.session_id === s.id && a.present === p).map(a => a.guest_name || nm(a.profile_id)).filter(Boolean);
+    $("#wg").innerHTML = val(ss.sort((a, b) => pos(a) - pos(b)).map(s => { const y = who(s, true), n = who(s, false), C = cs.filter(c => c.session_id === s.id); return h`<section class="card wgr"><div class="h-row"><div><h2>${ME.groups[pos(s)]?.name}</h2><small>${s.leader_id ? "מנהל חץ: " + nm(s.leader_id) : "עוד לא נקבע מוביל"}</small></div>${m.status !== "draft" && h`<span class="badge">${SST[s.status]}</span>`}</div>
+      ${m.status !== "draft" && h`${y.length > 0 && h`<p><b>נכחו ${y.length}:</b> ${y.join(", ")}</p>`}${n.length > 0 && h`<p class="hint"><b>נעדרו ${n.length}:</b> ${n.join(", ")}</p>`}${C.length > 0 && h`<h3>מסקנות</h3><ol class="concl">${C.map(c => h`<li>${c.body}</li>`)}</ol>`}<div class="row">${m.status === "open" && leads(s) && h`<a class="btn main" href="#/room/${s.id}">כניסה לחדר</a>`}${s.recording_status !== "none" && h`<button class="btn sm" data-wt="${s.id}" data-tn="${ME.groups[pos(s)]?.name}">הצגת התמלול</button>`}</div>`}</section>`; }));
+    $$("[data-wt]").forEach(b => b.onclick = () => busy(b, () => showTranscript(b.dataset.wt, b.dataset.tn)));
+  };
+  await f(); if (!live()) return; if (m.status === "open") poll(() => f().catch(e => console.error(e)), T.limits.live_board_refresh_seconds * 1000);
+  $$("[data-go]").forEach(b => b.onclick = () => busy(b, async () => { const s = b.dataset.go, nol = ss.filter(x => !x.leader_id).length, early = daysTo(m.meeting_date);
+    if (!await ask(s === "closed" ? "לסגור את הסדנה? הנוכחות והמסקנות יינעלו." : m.status === "closed" ? "לפתוח מחדש? אפשר יהיה שוב לתקן נוכחות ומסקנות." : `לפתוח את הסדנה עכשיו?${early > 0 ? ` המועד שנקבע הוא ${inDays(early)}, ואי אפשר לחזור ממצב פתוח למתוכנן.` : ""}${nol ? ` ב-${nol} קבוצות עוד לא נקבע מוביל.` : ""}`, s === "closed" ? "סגירה" : "פתיחה")) return;
+    await q(sb.from("meetings").update({ status: s }).eq("id", id)); if (s === "closed" && isAdmin() && await ask("הסדנה נסגרה. כדאי להוריד עכשיו גיבוי של כל הנתונים.", T.buttons.backup, "אחר כך")) await backup(); route(); }));
+}
+async function workForm(v, id, live) {
+  const nw = id === "new", m = nw ? { title: "", meeting_date: "", place: "", topic: "", kind: "regular", audience: "regular", status: "draft", recording_enabled: true, agenda: "", announced: false, start_time: null, stages: SET.stages_default || T.stages } : await q(sb.from("meetings").select("*").eq("id", id).single());
+  const ss = nw ? [] : await q(sb.from("sessions").select("id,group_id,leader_id").eq("meeting_id", id)); if (!live()) return; const ed = m.status !== "closed", op = (n, k, t) => h`<option value="${k}" ${new Raw(m[n] === k ? "selected" : "")}>${t}</option>`, pos = s => ME.groups.findIndex(g => g.id === s.group_id);
+  const lead = s => { const mem = ME.members.filter(x => x.group_id === s.group_id).map(x => x.profile_id), r = p => p.id === s.leader_id ? 0 : mem.includes(p.id) ? 1 : p.id === ME.id ? 2 : 3; return Object.values(P).filter(p => p.active).sort((a, b) => r(a) - r(b) || nm(a.id).localeCompare(nm(b.id), "he")); };
+  v.innerHTML = val(h`${back(nw ? "work" : "work/" + id, nw ? "לכל הסדנאות" : "חזרה לסדנה")}<h1>${nw ? "סדנה חדשה" : "פרטי הסדנה"}</h1>
+    <form class="card" id="mf"><fieldset ${new Raw(ed ? "" : "disabled")} class="bare"><label>שם הסדנה<input name="title" value="${m.title}" required maxlength="100"></label><div class="grid2"><label>תאריך<input name="meeting_date" type="date" value="${m.meeting_date}" required></label><label>שעה<input name="start_time" type="time" value="${(m.start_time || "").slice(0, 5)}"></label><label>מקום<input name="place" value="${m.place}" maxlength="100"></label><label>משתתפים<select name="audience" ${new Raw(nw ? "" : "disabled")}>${op("audience", "regular", "כל הקבוצות")}${op("audience", "heads", "קבוצת מנהלי החץ בלבד")}</select></label></div>
+      <label class="chk"><input type="checkbox" name="rec" ${new Raw(m.recording_enabled ? "checked" : "")}> לאפשר הקלטה ותמלול</label><p class="hint">כל מנהל חץ בוחר בחדר שלו אם להקליט. הקול נמחק אחרי התמלול ואישור המסקנות, ולכל המאוחר אחרי שבוע.</p>
+      <details class="wmore"><summary>אפשרויות נוספות</summary><label class="chk"><input type="checkbox" name="ann" ${new Raw(m.announced ? "checked" : "")}> להציג את המועד למשתתפים עוד לפני הפתיחה</label><div class="grid2"><label>נושא<input name="topic" value="${m.topic}" maxlength="120"></label><label>סוג<select name="kind">${op("kind", "regular", "רגילה")}${op("kind", "trial", "ניסיון (לא נכנסת לדוחות)")}</select></label></div><label>סדר היום<textarea name="agenda" rows="4" maxlength="1500" placeholder="${"09:30 פתיחה\n10:15 עבודה בקבוצות"}">${m.agenda}</textarea></label>${SITE().stages && stageFields(m.stages.length === 5 ? m.stages : T.stages)}</details></fieldset>${ed && h`<div class="row end"><button class="btn main big">${nw ? "יצירת הסדנה" : "שמירה"}</button></div>`}</form>
+    ${ss.length > 0 && h`<section class="card"><h2>מי מוביל כל קבוצה</h2><ul class="items plain">${ss.sort((a, b) => pos(a) - pos(b)).map(s => h`<li><b>${ME.groups[pos(s)]?.name}</b>${isAdmin() ? h`<select data-l="${s.id}" aria-label="מוביל"><option value="">עוד לא נקבע מוביל</option>${lead(s).map(p => h`<option value="${p.id}" ${new Raw(p.id === s.leader_id ? "selected" : "")}>${nm(p.id)}${p.id === ME.id ? " (אני)" : ""}</option>`)}</select>` : h`<span>${nm(s.leader_id) || "עוד לא נקבע"}</span>`}</li>`)}</ul></section>`}<div id="rs0"></div>`);
+  if (!nw && hasHome()) rsvpCard(m).then(c => { if (!live() || !c) return; $("#rs0").innerHTML = val(c); if ($("#cpl")) $("#cpl").onclick = () => copy($$("#rsc details:last-of-type p").map(p => p.textContent.split(", ").join("\n")).join("")); }).catch(e => console.error(e));
+  $("#mf").onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), row = { title: f.title.trim(), meeting_date: f.meeting_date, start_time: f.start_time || null, place: f.place.trim(), topic: f.topic.trim(), agenda: f.agenda.trim(), announced: !!f.ann, kind: f.kind, recording_enabled: !!f.rec, ...(SITE().stages ? { stages: readStages(f) } : nw ? { stages: m.stages } : {}) };
+    busy($(".main", e.target), async () => { if (nw) { const [r] = await q(sb.from("meetings").insert({ ...row, audience: f.audience }).select("id")); toast("הסדנה נוצרה"); location.hash = "#/work/" + r.id; } else { await q(sb.from("meetings").update(row).eq("id", id)); toast("נשמר"); location.hash = "#/work/" + id; } }); };
+  $$("[data-l]").forEach(s => s.onchange = async () => { const x = ss.find(y => y.id === s.dataset.l); try { if (!s.value) { s.value = x.leader_id || ""; return; } await rpc("app_appoint_leader", { p_session: x.id, p_profile: s.value }); x.leader_id = s.value; toast("המוביל עודכן"); } catch (e) { s.value = x.leader_id || ""; toast(heErr(e), true); } });
+}
+
 // נתוני שימוש: הרישום, והמסך של מנהל המערכת. לא נרשמים תוכן מוקלד, הצבעה, משוב ותודה אישית
 const UT = { sid: null, q: [], cur: null, act: 0, inp: Date.now(), beat: Date.now(), ready: null, busy: false }, UT_GAP = 30 * 60000;
 const utOn = () => ME && !VIEW;
-const UT_NAMES = { "": "דף הבית", room: "חדר הקבוצה", guide: "דף הדרכה למנהל חץ", vote: "הצבעה", report: "דוח המפגש", summary: "סיכום שנה" };
-const utName = r => UT_NAMES[r] || (NAV().find(n => n[0] === r) || [])[1] || r;
+const UT_NAMES = { work: "חדר הסדנאות", home: "בית המנהלים", meetings: "ניהול מפגשים", reports: "דוח נוכחות", practice: "חדר תרגול", room: "חדר הקבוצה", guide: "דף הדרכה למנהל חץ", vote: "הצבעה", report: "דוח המפגש", summary: "סיכום שנה" };
+const utName = r => (r === "" ? !split() ? "דף הבית" : hasHome() ? "מסך הפתיחה" : "חדר הסדנאות" : UT_NAMES[r]) || (NAV().find(n => n[0] === r) || [])[1] || r;
 function utInfo() {
   const u = navigator.userAgent, tab = /iPad|Tablet/i.test(u) || /Android/i.test(u) && !/Mobile/i.test(u) || /Macintosh/.test(u) && navigator.maxTouchPoints > 1;
   let via = "resume"; try { if (sessionStorage.getItem("mm-ulogin")) { via = "login"; sessionStorage.removeItem("mm-ulogin"); } } catch { }
@@ -1274,6 +1354,7 @@ const stageFields = S => h`<fieldset class="stf"><legend>שלבי הדיון</le
 const readStages = f => [0, 1, 2, 3, 4].map(i => ({ n: i + 1, name: f["sn" + i].trim(), minutes: +f["sm" + i], instruction: f["si" + i].trim() }));
 async function backup() { const d = await rpc("app_export_all"); download(`merhav-menahalim-${today()}.json`, JSON.stringify(d), "application/json"); toast("הגיבוי ירד. שמרו אותו במקום בטוח, יש בו פרטי קשר"); }
 ROUTES.meetings = async (v, [id], live) => {
+  if (split()) return id ? workForm(v, id, live) : void location.replace("#/work");
   if (id) return meetingForm(v, id, live);
   const L = await q(sb.from("meetings").select("*").order("meeting_date", { ascending: false })); if (!live()) return;
   v.innerHTML = val(h`<div class="h-row"><h1>ניהול מפגשים</h1><a class="btn main" href="#/meetings/new">מפגש חדש</a></div>${L.length ? h`<ul class="items">${L.map(m => h`<li class="card"><div><h3>${meetTitle(m)}</h3><small>${fmtDate(m.meeting_date)}${m.place && " · " + m.place} · ${m.audience === "heads" ? "מנהלי החץ" : "כל הקבוצות"}</small></div>${stBadge("meeting", m.status)}<a class="btn sm" href="#/meetings/${m.id}">פתיחה</a></li>`)}</ul>` : h`<p class="empty">עוד אין מפגשים.</p>`}`);
@@ -1351,6 +1432,7 @@ ROUTES.settings = async v => {
     <h3 class="gap">גיבוי אוטומטי</h3><p>האתר שומר לבד גיבוי בכל לילה, ומחזיק את 14 האחרונים. הוא מגן מפני מחיקה בטעות. הוא נשמר באותו שרת, ולכן כדאי להמשיך להוריד עותק למחשב אחרי כל מפגש.</p><div id="bl"><p class="hint">טוען...</p></div></section>
     <section class="card"><h2>עלויות</h2><p>הערכה של האתר, מחמירה מעט. היתרה המדויקת מופיעה בחשבון של כל שירות. כשינוצלו 70% תופיע כאן ובדף הבית התראה.</p><div id="cs"></div><p class="hint">אחרי הטענה חדשה מעדכנים כאן את הסכום, והספירה מתחילה מחדש. האתר עצמו אינו יכול להטעין או לחייב.</p></section>
     <section class="card"><h2>תמלול וסיכומים</h2><p>בודקים שהמפתחות של שירות התמלול ושל שירות הסיכומים הוגדרו ופועלים. כדאי לבדוק שבוע לפני מפגש, ויום לפניו.</p><button class="btn" id="ck">בדיקת החיבורים</button><div id="cr"></div></section>
+    <form class="card" id="xf"><h2>מבנה האתר</h2><label>מי רואה את "בית המנהלים"?<select name="home">${[["admin", "רק אני"], ["staff", "אני והמפקח"], ["all", "כולם"]].map(([k, t]) => h`<option value="${k}" ${new Raw(SITE().home === k ? "selected" : "")}>${t}</option>`)}</select></label><p class="hint">מי שאינו רואה אותו נכנס ישר לחדר הסדנאות.</p><label class="chk"><input type="checkbox" name="stages" ${new Raw(SITE().stages ? "checked" : "")}> להפעיל שלבים ושעון בזמן השיחה</label><br><label class="chk"><input type="checkbox" name="split" ${new Raw(split() ? "checked" : "")}> להפריד בין חדר הסדנאות לבית המנהלים</label><p class="hint">בלי הסימון האחרון, האתר חוזר למבנה הקודם וכולם רואים הכול.</p><div class="row end"><button class="btn main">שמירה</button></div></form>
     <form class="card" id="sf"><h2>ברירת המחדל למפגש חדש</h2>${stageFields(SET.stages_default || T.stages)}<div class="row end"><button class="btn main">שמירה</button></div></form>
     <form class="card" id="cf"><h2>קרדיט בראש האתר</h2><label>שורה ראשונה<input name="a" maxlength="120" value="${(SET.credit || {}).a || ""}"></label><label>בפינה<input name="b" maxlength="80" value="${(SET.credit || {}).b || ""}"></label><p class="hint">מופיע לכל מי שמחובר. ריק = לא מופיע.</p><div class="row end"><button class="btn main">שמירה</button></div></form>
     <form class="card" id="gf"><h2>מונחים מקצועיים לתמלול</h2><label>מונח בכל שורה<textarea name="g" rows="8">${(SET.glossary || []).join("\n")}</textarea></label><p class="hint">הרשימה עוזרת לתמלול לזהות מונחים. לא כותבים כאן שמות של אנשים.</p><div class="row end"><button class="btn main">שמירה</button></div></form>`);
@@ -1360,7 +1442,7 @@ ROUTES.settings = async v => {
     $$("[data-cb]").forEach(b => b.onclick = () => { const d = modal(h`<h2>היתרה אחרי ההטענה</h2><form><label>כמה דולרים יש עכשיו בחשבון?<input name="n" type="number" min="0" max="1000" step="0.01" required dir="ltr"></label><div class="row end"><button type="button" class="btn" data-x>ביטול</button><button class="btn main">שמירה</button></div></form>`); $("form", d.el).onsubmit = e => { e.preventDefault(); busy($(".main", d.el), async () => { const r = await q(sb.from("budgets").update({ amount: +e.target.n.value, since: new Date().toISOString() }).eq("kind", b.dataset.cb).select("kind")); if (!r.length) throw { message: "not_allowed" }; d.close(); toast("נשמר"); cs(); }); }; }); } catch (e) { if ($("#cs")) $("#cs").innerHTML = val(h`<p class="err">${heErr(e)}</p>`); } };
   bk(); cs();
   $("#bu").onclick = e => busy(e.target, backup); $("#ck").onclick = e => busy(e.target, async () => { $("#cr").innerHTML = '<p class="hint">בודק...</p>'; let r; try { r = await ai({ action: "check" }); } catch (x) { $("#cr").innerHTML = ""; throw x; } const t = s => s === "ok" ? h`<span class="ok">פועל</span>` : h`<span class="err">${s === "missing" ? "עוד לא הוגדר מפתח" : s}</span>`; $("#cr").innerHTML = val(h`<p>תמלול (Soniox): ${t(r.stt)}${r.region && ` · הקול מעובד ב${r.region}`}</p><p>סיכומים (Claude): ${t(r.ai)}</p>`); }); const sv = (k, x, b) => busy(b, async () => { const r = await q(sb.from("settings").update({ value: x }).eq("key", k).select("key")); if (!r.length) throw { message: "not_allowed" }; SET[k] = x; toast("נשמר"); });
-  $("#sf").onsubmit = e => { e.preventDefault(); sv("stages_default", readStages(Object.fromEntries(new FormData(e.target))), $("button", e.target)); }; $("#cf").onsubmit = e => { e.preventDefault(); const x = { a: e.target.a.value.trim(), b: e.target.b.value.trim() }; busy($("button", e.target), async () => { await q(sb.from("settings").upsert({ key: "credit", value: x })); SET.credit = x; toast("נשמר"); shell(); route(); }); }; $("#gf").onsubmit = e => { e.preventDefault(); sv("glossary", [...new Set(e.target.g.value.split("\n").map(s => s.trim()).filter(Boolean))], $("button", e.target)); };
+  $("#sf").onsubmit = e => { e.preventDefault(); sv("stages_default", readStages(Object.fromEntries(new FormData(e.target))), $("button", e.target)); }; $("#xf").onsubmit = e => { e.preventDefault(); const f = e.target, x = { split: f.split.checked, home: f.home.value, stages: f.stages.checked }; busy($("button", f), async () => { await q(sb.from("settings").upsert({ key: "site", value: x })); SET.site = x; toast("נשמר"); shell(); route(); }); }; $("#cf").onsubmit = e => { e.preventDefault(); const x = { a: e.target.a.value.trim(), b: e.target.b.value.trim() }; busy($("button", e.target), async () => { await q(sb.from("settings").upsert({ key: "credit", value: x })); SET.credit = x; toast("נשמר"); shell(); route(); }); }; $("#gf").onsubmit = e => { e.preventDefault(); sv("glossary", [...new Set(e.target.g.value.split("\n").map(s => s.trim()).filter(Boolean))], $("button", e.target)); };
 };
 
 boot();

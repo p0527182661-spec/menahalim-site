@@ -145,7 +145,7 @@ const recSetup = () => new Promise(res => {
   };
 });
 // פס קבוע בתחתית, כשעוברים לדף אחר באמצע הקלטה
-function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !== "#/room/" + Rec.sid; if (!show) { if (b) b.remove(); return; } if (!b) { b = document.createElement("a"); b.id = "recbar"; b.className = "noprint"; document.body.append(b); } b.href = "#/room/" + Rec.sid; b.textContent = "ההקלטה פועלת. חזרה לחדר הקבוצה"; }
+function recBar() { let b = $("#recbar"); const show = Rec.on && location.hash !== "#/room/" + Rec.sid; if (!show) { if (b) b.remove(); return; } if (!b) { b = document.createElement("a"); b.id = "recbar"; b.className = "noprint"; document.body.append(b); } b.href = "#/room/" + Rec.sid; b.textContent = "ההקלטה פועלת. חזרה לחדר"; }
 addEventListener("rec", recBar); addEventListener("hashchange", recBar);
 addEventListener("beforeunload", e => { if (Rec.on) { e.preventDefault(); e.returnValue = ""; } });
 const mmss = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
